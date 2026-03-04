@@ -18,7 +18,7 @@
         "vscode": {
             "settings": {
                 "python.terminal.activateEnvInCurrentTerminal": true,
-                "python.defaultInterpreterPath": ".venv/bin/python",
+                "python.defaultInterpreterPath": "${containerWorkspaceFolder}/py_env/bin/python",
                 "github.copilot.editor.enable": false, // Disables Copilot globally
                 "github.copilot.editor.enableAutoCompletions": false, // Disables inline suggestions
                 "github.copilot.chat.enabled": false, // Disables Copilot Chat
