@@ -7,7 +7,7 @@ langchain_openai==0.3.0
 # ── Agent frameworks ────────────────────────────────────────────────────
 langgraph==0.4.9
 crewai==0.126.0
-smolagents==1.19.0
+smolagents==1.22.0
 autogen==0.9.4
 ag2[ollama]
 
