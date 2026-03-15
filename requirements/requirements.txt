@@ -1,6 +1,6 @@
 # ── LangChain & Ollama integration ───────────────────────────────────────
 langchain==0.3.26
-langchain-community==0.3.26
+langchain-community==0.3.27
 langchain-ollama==0.3.3        
 langchain_openai==0.3.0
 
