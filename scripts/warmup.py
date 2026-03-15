@@ -1,33 +1,31 @@
 #!/usr/bin/env python3
 """
-warmup.py – Pre-loads BOTH Ollama models (qwen2.5:3b and llama3.2:1b) and
-ChromaDB's default embedding model so that all lab operations feel fast.
+warmup.py – Pre-loads Ollama models and all client libraries used across
+agents/, tools/, and extra/ so that all lab operations feel fast.
 
 Run from the repo root:
     python scripts/warmup.py
 
 What it does
 ------------
-1. Checks that the Ollama server is reachable; starts it automatically if not.
-2. Pulls any missing models (qwen2.5:3b for RAG labs, llama3.2:1b for agent labs).
-3. Warms up /api/generate for both models (used by RAG scripts via requests).
-4. Warms up /api/chat for both models (used by mcp_client_agent, etc.).
-5. Warms up langchain-ollama's ChatOllama for both models (used by
-   supervisor_budget_agent.py and agent.py).
-6. Warms up smolagents' LiteLLMModel for llama3.2:1b (used by enterprise agents).
-7. Warms up ChromaDB's default embedding model (all-MiniLM-L6-v2 via onnxruntime)
-   so the first RAG query doesn't stall on model download/load.
-8. Reports total elapsed time so you know when it's safe to start labs.
-
-Models warmed up
-----------------
-- qwen2.5:3b  : RAG labs (rag_vulnerable.py, rag_hardened.py, rag_code.py),
-                  supervisor_budget_agent.py
-- llama3.2:1b  : Agent labs (enterprise_agent_vulnerable.py,
-                  enterprise_agent_secure.py)
+1.  Checks that the Ollama server is reachable; starts it automatically if not.
+2.  Pulls any missing models.
+3.  Warms up /api/generate (used by RAG scripts via requests).
+4.  Warms up /api/chat (used by mcp_client_agent, etc.).
+5.  Warms up langchain-ollama ChatOllama (agents/agent1, agent4).
+6.  Warms up langchain-openai ChatOpenAI against Ollama (agents/agent5).
+7.  Warms up smolagents LiteLLMModel (mem_agent, curr_conv_agent, secure/vuln agents).
+8.  Warms up litellm direct completion (agents/agent7).
+9.  Warms up ollama.AsyncClient chat (goal, learning, reflex, model-reflex, utility).
+10. Warms up OpenAI-compatible /v1 endpoint (rag_agent, agent_with_rag).
+11. Warms up autogen AssistantAgent (reflect_agent, reflect_agent_verbose).
+12. Warms up ChromaDB default embedding model (all-MiniLM-L6-v2 via onnxruntime).
+13. Warms up sentence-transformers all-mpnet-base-v2 (extra/agent_with_rag).
+14. Reports total elapsed time so you know when it's safe to start labs.
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import shutil
 import subprocess
@@ -45,10 +43,11 @@ HOST    = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434")
 TIMEOUT = int(os.getenv("OLLAMA_WARMUP_TIMEOUT", "300"))   # seconds
 AUTO_PULL = os.getenv("OLLAMA_WARMUP_AUTO_PULL", "1").lower() not in {"0", "false", "no"}
 
-# Models used across the project
+# Models used across agents/, tools/, and extra/
 MODELS = [
-    os.getenv("OLLAMA_MODEL", "qwen2.5:3b"),   # RAG + enterprise agent labs
+    os.getenv("OLLAMA_MODEL", "llama3.2:3b"),   # RAG + enterprise agent labs
     "llama3.2:1b",                               # Supervisor budget agent lab
+    "llama3.2",                                   # Most agents (goal, reflex, learning, etc.)
 ]
 # Deduplicate in case env var matches one of the above
 MODELS = list(dict.fromkeys(MODELS))
@@ -247,6 +246,143 @@ def _warmup_chromadb_embeddings() -> float:
     return time.perf_counter() - t0
 
 
+def _warmup_ollama_async_client(model: str) -> float:
+    """Warm up ollama.AsyncClient chat (used by goal, learning, reflex, etc.)."""
+    try:
+        import ollama as ollama_pkg
+    except ImportError:
+        print("  ⚠  ollama package not installed – skipping AsyncClient warmup.")
+        return 0.0
+    t0 = time.perf_counter()
+    try:
+        async def _run():
+            client = ollama_pkg.AsyncClient()
+            await client.chat(
+                model=model,
+                messages=[{"role": "user", "content": WARMUP_PROMPT}],
+                options={"temperature": 0.0, "num_predict": 5},
+            )
+        asyncio.run(_run())
+    except Exception as exc:
+        print(f"  ⚠  AsyncClient warmup failed: {exc}")
+    return time.perf_counter() - t0
+
+
+def _warmup_openai_compatible(model: str) -> float:
+    """Warm up OpenAI-compatible /v1 endpoint (used by rag_agent, agent_with_rag)."""
+    try:
+        from openai import OpenAI
+    except ImportError:
+        print("  ⚠  openai package not installed – skipping /v1 warmup.")
+        return 0.0
+    t0 = time.perf_counter()
+    try:
+        client = OpenAI(base_url="http://localhost:11434/v1", api_key="ollama")
+        client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "system", "content": WARMUP_SYSTEM},
+                {"role": "user", "content": WARMUP_PROMPT},
+            ],
+            temperature=0.0,
+            max_tokens=5,
+        )
+    except Exception as exc:
+        print(f"  ⚠  OpenAI-compatible warmup failed: {exc}")
+    return time.perf_counter() - t0
+
+
+def _warmup_chatopenai_ollama(model: str) -> float:
+    """Warm up ChatOpenAI pointing to Ollama (used by agents/agent5)."""
+    try:
+        from langchain_openai import ChatOpenAI
+    except ImportError:
+        print("  ⚠  langchain-openai not installed – skipping ChatOpenAI warmup.")
+        return 0.0
+    t0 = time.perf_counter()
+    try:
+        llm = ChatOpenAI(
+            model=f"ollama/{model}",
+            base_url="http://localhost:11434/v1",
+            api_key="ollama",
+            temperature=0.0,
+            max_tokens=5,
+        )
+        llm.invoke([{"role": "user", "content": WARMUP_PROMPT}])
+    except Exception as exc:
+        print(f"  ⚠  ChatOpenAI warmup failed: {exc}")
+    return time.perf_counter() - t0
+
+
+def _warmup_litellm_direct(model: str) -> float:
+    """Warm up litellm.completion directly (used by agents/agent7)."""
+    try:
+        import litellm
+    except ImportError:
+        print("  ⚠  litellm not installed – skipping direct litellm warmup.")
+        return 0.0
+    t0 = time.perf_counter()
+    try:
+        litellm.completion(
+            model=f"ollama/{model}",
+            messages=[{"role": "user", "content": WARMUP_PROMPT}],
+            api_base="http://localhost:11434",
+            temperature=0.0,
+            max_tokens=5,
+        )
+    except Exception as exc:
+        print(f"  ⚠  litellm direct warmup failed: {exc}")
+    return time.perf_counter() - t0
+
+
+def _warmup_autogen(model: str) -> float:
+    """Warm up autogen AssistantAgent (used by reflect_agent, reflect_agent_verbose)."""
+    try:
+        from autogen import AssistantAgent
+    except ImportError:
+        print("  ⚠  autogen not installed – skipping AssistantAgent warmup.")
+        return 0.0
+    t0 = time.perf_counter()
+    try:
+        llm_config = {
+            "config_list": [{
+                "model": model,
+                "base_url": "http://localhost:11434/v1",
+                "api_key": "ollama",
+                "api_type": "ollama",
+            }],
+            "temperature": 0.0,
+            "max_tokens": 5,
+        }
+        agent = AssistantAgent(
+            name="warmup_agent",
+            llm_config=llm_config,
+            system_message=WARMUP_SYSTEM,
+        )
+        agent.generate_reply(
+            messages=[{"role": "user", "content": WARMUP_PROMPT}],
+        )
+    except Exception as exc:
+        print(f"  ⚠  autogen warmup failed: {exc}")
+    return time.perf_counter() - t0
+
+
+def _warmup_sentence_transformers() -> float:
+    """Warm up sentence-transformers all-mpnet-base-v2 (used by extra/agent_with_rag)."""
+    try:
+        from sentence_transformers import SentenceTransformer
+    except ImportError:
+        print("  ⚠  sentence-transformers not installed – skipping warmup.")
+        return 0.0
+    t0 = time.perf_counter()
+    try:
+        model = SentenceTransformer("all-mpnet-base-v2")
+        model.encode(["This is a warmup sentence to pre-load the model."])
+    except Exception as exc:
+        print(f"  ⚠  sentence-transformers warmup failed: {exc}")
+    return time.perf_counter() - t0
+
+
 # ── Main ────────────────────────────────────────────────────────────────────
 
 def main() -> None:
@@ -256,7 +392,8 @@ def main() -> None:
 
     # ── Step 1: Server & model availability ─────────────────────────────
     step = 0
-    total_steps = 2 + (4 * len(MODELS))  # chromadb + server + 4 per model
+    # server + (9 per model) + chromadb + sentence-transformers
+    total_steps = 1 + (9 * len(MODELS)) + 2
 
     step += 1
     print(f"  [{step}/{total_steps}] Ensuring Ollama is running & pulling models …", flush=True)
@@ -269,32 +406,67 @@ def main() -> None:
     for model in MODELS:
         # /api/generate
         step += 1
-        print(f"  [{step}/{total_steps}] Priming /api/generate  ({model}) …", end=" ", flush=True)
+        print(f"  [{step}/{total_steps}] Priming /api/generate     ({model}) …", end=" ", flush=True)
         dt = _warmup_generate(model)
         print(f"done  ({dt:.1f}s)")
 
         # /api/chat
         step += 1
-        print(f"  [{step}/{total_steps}] Priming /api/chat      ({model}) …", end=" ", flush=True)
+        print(f"  [{step}/{total_steps}] Priming /api/chat         ({model}) …", end=" ", flush=True)
         dt = _warmup_chat(model)
         print(f"done  ({dt:.1f}s)")
 
-        # ChatOllama (langchain)
+        # ChatOllama (langchain-ollama)
         step += 1
-        print(f"  [{step}/{total_steps}] Priming ChatOllama     ({model}) …", end=" ", flush=True)
+        print(f"  [{step}/{total_steps}] Priming ChatOllama        ({model}) …", end=" ", flush=True)
         dt = _warmup_langchain(model)
+        print(f"done  ({dt:.1f}s)")
+
+        # ChatOpenAI → Ollama (langchain-openai)
+        step += 1
+        print(f"  [{step}/{total_steps}] Priming ChatOpenAI/Ollama ({model}) …", end=" ", flush=True)
+        dt = _warmup_chatopenai_ollama(model)
         print(f"done  ({dt:.1f}s)")
 
         # LiteLLMModel (smolagents)
         step += 1
-        print(f"  [{step}/{total_steps}] Priming LiteLLMModel   ({model}) …", end=" ", flush=True)
+        print(f"  [{step}/{total_steps}] Priming LiteLLMModel      ({model}) …", end=" ", flush=True)
         dt = _warmup_litellm(model)
         print(f"done  ({dt:.1f}s)")
 
-    # ── Step 3: ChromaDB default embedding model ────────────────────────
+        # litellm direct
+        step += 1
+        print(f"  [{step}/{total_steps}] Priming litellm.completion ({model}) …", end=" ", flush=True)
+        dt = _warmup_litellm_direct(model)
+        print(f"done  ({dt:.1f}s)")
+
+        # ollama AsyncClient
+        step += 1
+        print(f"  [{step}/{total_steps}] Priming ollama.AsyncClient ({model}) …", end=" ", flush=True)
+        dt = _warmup_ollama_async_client(model)
+        print(f"done  ({dt:.1f}s)")
+
+        # OpenAI-compatible /v1
+        step += 1
+        print(f"  [{step}/{total_steps}] Priming OpenAI /v1         ({model}) …", end=" ", flush=True)
+        dt = _warmup_openai_compatible(model)
+        print(f"done  ({dt:.1f}s)")
+
+        # autogen AssistantAgent
+        step += 1
+        print(f"  [{step}/{total_steps}] Priming autogen            ({model}) …", end=" ", flush=True)
+        dt = _warmup_autogen(model)
+        print(f"done  ({dt:.1f}s)")
+
+    # ── Step 3: Embedding models ────────────────────────────────────────
     step += 1
     print(f"  [{step}/{total_steps}] Priming ChromaDB embeddings (all-MiniLM-L6-v2) …", end=" ", flush=True)
     dt = _warmup_chromadb_embeddings()
+    print(f"done  ({dt:.1f}s)")
+
+    step += 1
+    print(f"  [{step}/{total_steps}] Priming sentence-transformers (all-mpnet-base-v2) …", end=" ", flush=True)
+    dt = _warmup_sentence_transformers()
     print(f"done  ({dt:.1f}s)")
 
     elapsed = time.perf_counter() - t_total

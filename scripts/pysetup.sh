@@ -28,8 +28,11 @@ else
     source "$VENV_DIR/bin/activate"
     if [ -f "./requirements.txt" ]; then
         pip3 install -r "./requirements.txt"
+    elif [ -f "./requirements/requirements.txt" ]; then
+        pip3 install -r "./requirements/requirements.txt"
     else
-        pip3 install -r "/workspaces/ai-3in1/requirements/requirements.txt"
+        echo "ERROR: No requirements.txt found."
+        exit 1
     fi
     # Remove NVIDIA CUDA packages to save disk space (no GPU in Codespace)
     pip uninstall -y nvidia-cublas-cu12 nvidia-cuda-cupti-cu12 nvidia-cuda-nvrtc-cu12 \
