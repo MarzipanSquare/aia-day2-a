@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -eo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WARMUP_STAMP_FILE="${OLLAMA_WARMUP_STAMP_FILE:-/tmp/ollama-warmup.stamp}"
