@@ -44,10 +44,11 @@ TIMEOUT = int(os.getenv("OLLAMA_WARMUP_TIMEOUT", "300"))   # seconds
 AUTO_PULL = os.getenv("OLLAMA_WARMUP_AUTO_PULL", "1").lower() not in {"0", "false", "no"}
 
 # Models used across agents/, tools/, and extra/
+# Note: "llama3.2" resolves to "llama3.2:3b" (same model), so we only list
+# the explicit tags to avoid duplicate pulls and warmup cycles.
 MODELS = [
-    os.getenv("OLLAMA_MODEL", "llama3.2:3b"),   # RAG + enterprise agent labs
+    os.getenv("OLLAMA_MODEL", "llama3.2:3b"),   # RAG + enterprise agent labs + most agents
     "llama3.2:1b",                               # Supervisor budget agent lab
-    "llama3.2",                                   # Most agents (goal, reflex, learning, etc.)
 ]
 # Deduplicate in case env var matches one of the above
 MODELS = list(dict.fromkeys(MODELS))
