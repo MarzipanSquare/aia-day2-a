@@ -26,19 +26,22 @@ else
     # Create venv and install from scratch
     python3 -m venv "$VENV_DIR"
     source "$VENV_DIR/bin/activate"
-    if [ -f "./requirements.txt" ]; then
-        pip3 install -r "./requirements.txt"
-    elif [ -f "./requirements/requirements.txt" ]; then
-        pip3 install -r "./requirements/requirements.txt"
+
+    # Install CPU-only PyTorch first to avoid pulling ~3GB of CUDA libraries
+    pip3 install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
+
+    if [ -f "./requirements/requirements.txt" ]; then
+        pip3 install --no-cache-dir -r "./requirements/requirements.txt"
+    elif [ -f "./requirements.txt" ]; then
+        pip3 install --no-cache-dir -r "./requirements.txt"
     else
         echo "ERROR: No requirements.txt found."
         exit 1
     fi
-    # Remove NVIDIA CUDA packages to save disk space (no GPU in Codespace)
-    pip uninstall -y nvidia-cublas-cu12 nvidia-cuda-cupti-cu12 nvidia-cuda-nvrtc-cu12 \
-        nvidia-cuda-runtime-cu12 nvidia-cufft-cu12 nvidia-cufile-cu12 nvidia-curand-cu12 \
-        nvidia-cusparse-cu12 nvidia-cusparselt-cu12 nvidia-nccl-cu12 nvidia-nvjitlink-cu12 \
-        nvidia-nvshmem-cu12 nvidia-nvtx-cu12 2>/dev/null || true
+
+    # Remove any NVIDIA CUDA packages that snuck in (no GPU in Codespace)
+    pip uninstall -y $(pip list --format=freeze 2>/dev/null | grep -i nvidia | cut -d= -f1) 2>/dev/null || true
+
     # Mark that deps are installed so re-runs skip the install
     touch "$MARKER"
 fi
