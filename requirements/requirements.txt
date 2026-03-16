@@ -1,13 +1,13 @@
 # ── LangChain & Ollama integration ───────────────────────────────────────
 langchain==0.3.26
-langchain-community>=0.3.27
+langchain-community==0.3.26
 langchain-ollama==0.3.3        
 langchain_openai==0.3.0
 
 # ── Agent frameworks ────────────────────────────────────────────────────
-langgraph>=1.0.10rc1
+langgraph==0.4.9
 crewai==0.126.0
-smolagents>=1.22.0
+smolagents==1.19.0
 autogen==0.9.4
 ag2[ollama]
 
@@ -26,7 +26,4 @@ pandas
 litellm
 pydantic
 pdfplumber
-
-
-
 
