@@ -1,50 +1,28 @@
 #!/usr/bin/env bash
+
 PYTHON_ENV=$1
-
-if [ -z "$PYTHON_ENV" ]; then
-    echo "Usage: pysetup.sh <venv-name>"
-    exit 1
-fi
-
-VENV_DIR="./$PYTHON_ENV"
-MARKER="$VENV_DIR/.deps_installed"
 
 if [ -d "/opt/py_env" ]; then
     # Copy pre-built venv from Docker image and fix paths
-    # Only copy if local venv doesn't already exist
-    if [ ! -d "$VENV_DIR" ]; then
-        cp -a /opt/py_env "$VENV_DIR"
-        # Update venv paths to point to the workspace location
-        sed -i "s|/opt/py_env|$(pwd)/$PYTHON_ENV|g" "$VENV_DIR/bin/activate"
-        sed -i "s|/opt/py_env|$(pwd)/$PYTHON_ENV|g" "$VENV_DIR/bin/pip"*
-        sed -i "s|/opt/py_env|$(pwd)/$PYTHON_ENV|g" "$VENV_DIR/pyvenv.cfg" 2>/dev/null || true
-    fi
-elif [ -f "$MARKER" ]; then
-    # Venv already exists and deps were installed — nothing to do
-    echo "Virtual environment '$PYTHON_ENV' already set up, skipping."
+    cp -a /opt/py_env ./$PYTHON_ENV
+    # Update venv paths to point to the workspace location
+    sed -i "s|/opt/py_env|$(pwd)/$PYTHON_ENV|g" ./$PYTHON_ENV/bin/activate
+    sed -i "s|/opt/py_env|$(pwd)/$PYTHON_ENV|g" ./$PYTHON_ENV/bin/pip*
+    sed -i "s|/opt/py_env|$(pwd)/$PYTHON_ENV|g" ./$PYTHON_ENV/pyvenv.cfg 2>/dev/null || true
 else
-    # Create venv and install from scratch
-    python3 -m venv "$VENV_DIR"
-    source "$VENV_DIR/bin/activate"
-
-    # Install CPU-only PyTorch first to avoid pulling ~3GB of CUDA libraries
-    pip3 install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
-
-    if [ -f "./requirements/requirements.txt" ]; then
-        pip3 install --no-cache-dir -r "./requirements/requirements.txt"
-    elif [ -f "./requirements.txt" ]; then
-        pip3 install --no-cache-dir -r "./requirements.txt"
+    # Fallback: create venv and install from scratch
+    python3 -m venv ./$PYTHON_ENV
+    source ./$PYTHON_ENV/bin/activate
+    if [ -f "./requirements.txt" ]; then
+        pip3 install -r "./requirements.txt"
     else
-        echo "ERROR: No requirements.txt found."
-        exit 1
+        pip3 install -r "/workspaces/ai-3in1/requirements/requirements.txt"
     fi
-
-    # Remove any NVIDIA CUDA packages that snuck in (no GPU in Codespace)
-    pip uninstall -y $(pip list --format=freeze 2>/dev/null | grep -i nvidia | cut -d= -f1) 2>/dev/null || true
-
-    # Mark that deps are installed so re-runs skip the install
-    touch "$MARKER"
 fi
 
-export PATH="$VENV_DIR/bin:$PATH"
+# Ensure CPU-only PyTorch (no CUDA/GPU in Codespace)
+./$PYTHON_ENV/bin/pip uninstall -y nvidia-cublas-cu12 nvidia-cuda-cupti-cu12 nvidia-cuda-nvrtc-cu12 nvidia-cuda-runtime-cu12 nvidia-cufft-cu12 nvidia-cufile-cu12 nvidia-curand-cu12 nvidia-cusparse-cu12 nvidia-cusparselt-cu12 nvidia-nccl-cu12 nvidia-nvjitlink-cu12 nvidia-nvshmem-cu12 nvidia-nvtx-cu12 2>/dev/null || true
+./$PYTHON_ENV/bin/pip install --upgrade torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu 2>/dev/null || true
+
+export PATH=./$PYTHON_ENV/bin:$PATH
 grep -qxF "source $(pwd)/$PYTHON_ENV/bin/activate" ~/.bashrc || echo "source $(pwd)/$PYTHON_ENV/bin/activate" >> ~/.bashrc
