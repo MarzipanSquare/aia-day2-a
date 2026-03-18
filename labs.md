@@ -1,7 +1,7 @@
 # Enterprise AI Accelerator Workshop
 ## Day 2 - Part 1 - AI Agents
 ## Session labs 
-## Revision 1.1 - 11/28/25
+## Revision 1.2 - 03/18/26
 
 **Follow the startup instructions in the README.md file IF NOT ALREADY DONE!**
 
@@ -85,6 +85,12 @@ python agent1.py
 
 9. You can then input another location and run the agent again or exit. Note that the API may be limiting the number of accesses in a short period of time and so you may see the agent retrying.
 
+<br><br>
+
+10. Try putting in *Sydney, Australia* and then check the output against the weather forecast on the web. Why do you think it doesn't match? How would you fix it?
+
+Here's a clue: "If latitude/longitude is in the Southern or Western hemisphere, use negative values as appropriate"
+
 <p align="center">
 <b>[END OF LAB]</b>
 </p>
@@ -134,7 +140,15 @@ The code in this application showcases several SmolAgents features and agent tec
 
 <br><br>
 
-3. When you're done merging, close the tab as usual to save your changes. Now, in a terminal, run the agent with the command below:
+3. When you're done merging, close the tab as usual to save your changes. To make things quick for this lab, we'll be using a different AI model `meta-llama/Llama-3.1-8B-Instruct`. This will be access via the Hugging Face inference API. The code is already setup to use this model. To enable its use, set the `HF_TOKEN` environment variable in the terminal where you will run the agent. 
+
+Use the command below, substituting in the Hugging Face token value you setup previously.
+
+```
+export HF_TOKEN=actual-token-value
+```
+
+4. Now, in a terminal, run the agent with the command below:
 
 ```
 python curr_conv_agent.py
@@ -142,7 +156,7 @@ python curr_conv_agent.py
 
 <br><br>
 
-4. Enter a basic prompt like the one below.
+5. Enter a basic prompt like the one below.
 
 ```
 Convert 100 USD to EUR
@@ -152,42 +166,42 @@ Convert 100 USD to EUR
 
 <br><br>
 
-5. The agent will run for a while and not return as the LLM loads and the processing happens. When it is finished with this run, you'll see output like the screenshot below. Notice that since we used the SmolAgents CodeAgent type, you can see the code it created and executed in the black box. **NOTE: This initial run will take several minutes!** While you are waiting on it to complete, this is a good time to go back and look at the code in *curr_conv_agent.py* to understand more about it.
+6. The agent will run. When it is finished with this run, you'll see output like the screenshot below. Notice that since we used the SmolAgents CodeAgent type, you can see the code it created and executed in the black box. 
 
-![Running agent](./images/aia-2-11.png?raw=true "Running agent")   
+![Running agent](./images/aia2a3.png?raw=true "Running agent")  
 
 <br><br>
 
-6. Now you can try some partial inputs with missing values to demonstrate the agent remembering arguments that were passed to it before. Here are some to try. Output is shown in the screenshot. (You may see some intermediate steps. You're looking for the one with "Final answer" in it.)
+7. Now you can try some partial inputs with missing values to demonstrate the agent remembering arguments that were passed to it before. Here are some to try. Output is shown in the screenshot. (You may see some intermediate steps. You're looking for the one with "Final answer" in it.)
 
 ```
 Convert 200
 Convert 400 to JPY
 ```
+ 
+![Running agent](./images/aia2a4.png?raw=true "Running agent")
+![Running agent](./images/aia2a5.png?raw=true "Running agent")
 
-![Running with partial inputs](./images/aa70.png?raw=true "Running agent")  
-![Running with partial inputs](./images/aa71.png?raw=true "Running agent")   
 
-
-7. To see the stored history information on disk, type "exit" to exit the tool. Then in the terminal type the command below to see the contents of the file.
+8. To see the stored history information on disk, type "exit" to exit the tool. Then in the terminal type the command below to see the contents of the file.
 
 ```
-cat currency_memory.json
+cat currency_memory.json | jq
 ```
 
-![Looking at memory file](./images/aia-2-12.png?raw=true "Looking at memory file") 
+![Looking at memory file](./images/aia2a2.png?raw=true "Looking at memory file")
 
-8. Finally, you can start the agent again and enter "history" at the prompt to see the persisted history from before. Then you can try a query and it should pick up as before. In the example, we used the query below:
+9. Finally, you can start the agent again and enter "history" at the prompt to see the persisted history from before. Then you can try a query and it should pick up as before. In the example, we used the query below:
 
 ```
 python curr_conv_agent.py
 convert 300
 ```
 
-![Running with partial inputs](./images/aia-2-45.png?raw=true "Running agent")   
+![Running agent](./images/aia2a6.png?raw=true "Running agent") 
 
 
-9.  Just type "exit" when ready to quit the tool.
+10.  Just type "exit" when ready to quit the tool.
 
 <p align="center">
 <b>[END OF LAB]</b>
@@ -224,11 +238,12 @@ convert 300
 
 <br><br>
 
-2. First, we need to get a smaller model to fit better in our environment. Use the first command below to pull the 1B version of llama3.2. Afterwards, you should be able to see the model in the list that Ollama is serving.
+2. We'll use a smaller model to fit better in our environment. Use the first command below to verify that you see the llama3.2:1b model already present. If not, use the second command to get it. Then use the third command to set an environment variable to make sure this model is used.
 
 ```
-ollama pull llama3.2:1b
 ollama list
+ollama pull llama3.2:1b  <------------- Only run this if the model doesn't show up already in the list
+export OLLAMA_MODEL=llama3.2:1b
 ```
 
 ![Getting new model](./images/aia-2-16.png?raw=true "Getting new model")
@@ -321,9 +336,8 @@ The agent understands "national" refers to shipping without you saying "national
    - Type `clear` to reset memory and start fresh
    - Ask about something NOT in docs: `What's the CEO's favorite color?`
    - Then go back to a previous topic: `What about returns?`
-   - The agent will recall the earlier conversation!
 
-![Follow-up](./images/aia-2-19.png?raw=true "Follow-up")
+![Follow-up](./images/aia2a1.png?raw=true "Follow-up")
 
 <br><br>
 
@@ -602,6 +616,12 @@ python secure_agent.py
 <b>[END OF LAB]</b>
 </p>
 </br></br>
+
+<p align="center">
+**THANKS!**
+</p>
+
+
 
 
 <p align="center">
