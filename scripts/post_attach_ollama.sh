@@ -72,6 +72,43 @@ warmup_is_running() {
   return 1
 }
 
+print_warmup_status() {
+  local now stamp age
+
+  if warmup_is_running; then
+    local active_pid
+    active_pid="$(cat "$WARMUP_PID_FILE")"
+    echo "Warmup status: RUNNING (pid $active_pid)."
+    echo "Follow progress with: tail -f $WARMUP_LOG_FILE"
+    return
+  fi
+
+  if [[ -f "$WARMUP_STAMP_FILE" ]]; then
+    now="$(date +%s)"
+    stamp="$(date -r "$WARMUP_STAMP_FILE" +%s 2>/dev/null || echo 0)"
+    age="$((now - stamp))"
+    if [[ "$age" -lt "$WARMUP_MAX_AGE_SEC" ]]; then
+      echo "Warmup status: COMPLETE (age ${age}s, within freshness window)."
+      return
+    fi
+    echo "Warmup status: STALE (last success ${age}s ago)."
+  else
+    echo "Warmup status: NO_SUCCESS_STAMP (no successful warmup recorded yet)."
+  fi
+
+  if [[ -f "$WARMUP_LOG_FILE" ]]; then
+    if grep -Eq "Traceback|✗|Warmup interrupted" "$WARMUP_LOG_FILE"; then
+      echo "Warmup status detail: last run appears FAILED or INTERRUPTED."
+    elif grep -q "✅  Warmup complete" "$WARMUP_LOG_FILE"; then
+      echo "Warmup status detail: last run completed, but is not fresh."
+    else
+      echo "Warmup status detail: last run state unknown; inspect log."
+    fi
+    echo "Recent warmup log:"
+    tail -n 5 "$WARMUP_LOG_FILE" || true
+  fi
+}
+
 run_warmup_if_stale() {
   if warmup_is_recent; then
     echo "Warmup is recent. Skipping."
@@ -109,3 +146,5 @@ run_warmup_if_stale() {
 
 start_ollama_if_needed
 run_warmup_if_stale
+print_warmup_status
+
