@@ -22,11 +22,11 @@ from smolagents import CodeAgent, LiteLLMModel, tool
 # AGENT CONFIGURATION
 # -----------------------------------------------------------------------------
 
-model = LiteLLMModel(
-    model_id="ollama_chat/llama3.2",
-    api_base="http://localhost:11434",
-    num_ctx=4096,
-    temperature=0.0,  # deterministic tool use
+model = InferenceClientModel(
+    model_id="meta-llama/Llama-3.1-8B-Instruct",
+    token=os.getenv("HF_TOKEN"),
+    temperature=0.0,
+    max_tokens=200,
 )
 
 
@@ -96,3 +96,4 @@ if __name__ == "__main__":
 
         except Exception as e:
             print(f"Error: {e}\n")
+
