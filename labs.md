@@ -148,6 +148,8 @@ Use the command below, substituting in the Hugging Face token value you setup pr
 export HF_TOKEN=actual-token-value
 ```
 
+<br><br>
+
 4. Now, in a terminal, run the agent with the command below:
 
 ```
