@@ -184,6 +184,7 @@ Convert 400 to JPY
 ![Running agent](./images/aia2a4.png?raw=true "Running agent")
 ![Running agent](./images/aia2a5.png?raw=true "Running agent")
 
+<br><br>
 
 8. To see the stored history information on disk, type "exit" to exit the tool. Then in the terminal type the command below to see the contents of the file.
 
