@@ -33,8 +33,7 @@
             ]
         }
     },
-    "onCreateCommand": "bash scripts/pysetup.sh py_env",
-    "postCreateCommand": "bash scripts/startOllama.sh",
+    "postCreateCommand": "bash -i scripts/pysetup.sh py_env && bash -i scripts/startOllama.sh && py_env/bin/python scripts/warmup.py",
     "postAttachCommand": "bash scripts/post_attach_ollama.sh"
 }
 
