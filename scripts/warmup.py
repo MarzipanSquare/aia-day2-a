@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import signal
 import shutil
 import subprocess
 import sys
@@ -43,18 +44,25 @@ HOST    = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434")
 TIMEOUT = int(os.getenv("OLLAMA_WARMUP_TIMEOUT", "300"))   # seconds
 AUTO_PULL = os.getenv("OLLAMA_WARMUP_AUTO_PULL", "1").lower() not in {"0", "false", "no"}
 
-# Models used across agents/, tools/, and extra/
-# Note: "llama3.2" resolves to "llama3.2:3b" (same model), so we only list
-# the explicit tags to avoid duplicate pulls and warmup cycles.
+# Primary models to fully warm across all stacks.
 MODELS = [
     os.getenv("OLLAMA_MODEL", "llama3.2:3b"),   # RAG + enterprise agent labs + most agents
-    "llama3.2:1b",                               # Supervisor budget agent lab
+    "llama3.2:1b",                               # Smaller model used in labs
 ]
-# Deduplicate in case env var matches one of the above
 MODELS = list(dict.fromkeys(MODELS))
+
+# Additional aliases used by completed lab files under extra/ and agents/.
+MODEL_ALIASES = [
+    "llama3.2",
+    "llama3.2:latest",
+]
+
+# Pull all variants that appear in this repo so first-run labs do not stall.
+PULL_MODELS = list(dict.fromkeys(MODELS + MODEL_ALIASES))
 
 WARMUP_PROMPT = "Reply with the single word: ready"
 WARMUP_SYSTEM = "You are a helpful assistant."
+_SIGINT_COUNT = 0
 
 
 # ── Helpers ─────────────────────────────────────────────────────────────────
@@ -67,6 +75,44 @@ def _is_server_up() -> bool:
         return True
     except Exception:
         return False
+
+
+def _handle_sigint(signum, frame) -> None:
+    """Ignore the first SIGINT and require a second Ctrl+C to abort warmup.
+
+    Some terminal/task runners can deliver a spurious single SIGINT. Requiring
+    two interrupts makes warmup resilient while still allowing manual cancel.
+    """
+    del signum, frame
+    global _SIGINT_COUNT
+    _SIGINT_COUNT += 1
+    if _SIGINT_COUNT == 1:
+        print("\n⚠ Received interrupt signal; press Ctrl+C again to stop warmup.", flush=True)
+        return
+    raise KeyboardInterrupt
+
+
+def _strip_provider_prefix(model: str) -> str:
+    """Normalize model names by removing provider prefixes if present."""
+    for prefix in ("ollama_chat/", "ollama/"):
+        if model.startswith(prefix):
+            return model[len(prefix):]
+    return model
+
+
+def _model_aliases(model: str) -> list[str]:
+    """Return common aliases used by this repo for the same underlying model."""
+    normalized = _strip_provider_prefix(model)
+    aliases = [normalized]
+
+    if ":" in normalized:
+        base, _tag = normalized.split(":", 1)
+        aliases.append(base)
+        aliases.append(f"{base}:latest")
+    else:
+        aliases.append(f"{normalized}:latest")
+
+    return list(dict.fromkeys(aliases))
 
 
 def _start_ollama_server() -> None:
@@ -205,16 +251,23 @@ def _warmup_litellm(model: str) -> float:
         print("  ⚠  smolagents not installed – skipping LiteLLMModel warmup.")
         return 0.0
     t0 = time.perf_counter()
-    try:
-        llm = LiteLLMModel(
-            model_id=f"ollama/{model}",
-            api_base="http://localhost:11434",
-        )
-        msg = ChatMessage(role="user", content=[{"type": "text", "text": WARMUP_PROMPT}])
-        llm([msg])
-    except Exception as exc:
-        print(f"  ⚠  LiteLLMModel warmup failed: {exc}")
-        return time.perf_counter() - t0
+    errors: list[str] = []
+    msg = ChatMessage(role="user", content=[{"type": "text", "text": WARMUP_PROMPT}])
+    for alias in _model_aliases(model):
+        for provider_prefix in ("ollama", "ollama_chat"):
+            model_id = f"{provider_prefix}/{alias}"
+            try:
+                llm = LiteLLMModel(
+                    model_id=model_id,
+                    api_base="http://localhost:11434",
+                )
+                llm([msg])
+                return time.perf_counter() - t0
+            except Exception as exc:
+                errors.append(f"{model_id}: {exc}")
+
+    if errors:
+        print(f"  ⚠  LiteLLMModel warmup failed: {errors[0]}")
     return time.perf_counter() - t0
 
 
@@ -277,19 +330,31 @@ def _warmup_openai_compatible(model: str) -> float:
         print("  ⚠  openai package not installed – skipping /v1 warmup.")
         return 0.0
     t0 = time.perf_counter()
-    try:
-        client = OpenAI(base_url="http://localhost:11434/v1", api_key="ollama")
-        client.chat.completions.create(
-            model=model,
-            messages=[
-                {"role": "system", "content": WARMUP_SYSTEM},
-                {"role": "user", "content": WARMUP_PROMPT},
-            ],
-            temperature=0.0,
-            max_tokens=5,
-        )
-    except Exception as exc:
-        print(f"  ⚠  OpenAI-compatible warmup failed: {exc}")
+    normalized = _strip_provider_prefix(model)
+    model_candidates = [normalized]
+    if ":" in normalized:
+        model_candidates.append(normalized.split(":", 1)[0])
+    model_candidates = list(dict.fromkeys(model_candidates))
+
+    client = OpenAI(base_url="http://localhost:11434/v1", api_key="ollama")
+    errors: list[str] = []
+    for candidate in model_candidates:
+        try:
+            client.chat.completions.create(
+                model=candidate,
+                messages=[
+                    {"role": "system", "content": WARMUP_SYSTEM},
+                    {"role": "user", "content": WARMUP_PROMPT},
+                ],
+                temperature=0.0,
+                max_tokens=5,
+            )
+            return time.perf_counter() - t0
+        except Exception as exc:
+            errors.append(f"{candidate}: {exc}")
+
+    if errors:
+        print(f"  ⚠  OpenAI-compatible warmup failed: {errors[0]}")
     return time.perf_counter() - t0
 
 
@@ -301,17 +366,36 @@ def _warmup_chatopenai_ollama(model: str) -> float:
         print("  ⚠  langchain-openai not installed – skipping ChatOpenAI warmup.")
         return 0.0
     t0 = time.perf_counter()
-    try:
-        llm = ChatOpenAI(
-            model=f"ollama/{model}",
-            base_url="http://localhost:11434/v1",
-            api_key="ollama",
-            temperature=0.0,
-            max_tokens=5,
-        )
-        llm.invoke([{"role": "user", "content": WARMUP_PROMPT}])
-    except Exception as exc:
-        print(f"  ⚠  ChatOpenAI warmup failed: {exc}")
+    normalized = _strip_provider_prefix(model)
+    model_candidates = [f"ollama/{normalized}", normalized]
+    if ":" in normalized:
+        base = normalized.split(":", 1)[0]
+        model_candidates.extend([f"ollama/{base}", base])
+    model_candidates = list(dict.fromkeys(model_candidates))
+
+    base_urls = [
+        "http://localhost:11434",
+        "http://localhost:11434/v1",
+    ]
+
+    errors: list[str] = []
+    for candidate_model in model_candidates:
+        for candidate_base_url in base_urls:
+            try:
+                llm = ChatOpenAI(
+                    model=candidate_model,
+                    base_url=candidate_base_url,
+                    api_key="ollama",
+                    temperature=0.0,
+                    max_tokens=5,
+                )
+                llm.invoke([{"role": "user", "content": WARMUP_PROMPT}])
+                return time.perf_counter() - t0
+            except Exception as exc:
+                errors.append(f"{candidate_model} @ {candidate_base_url}: {exc}")
+
+    if errors:
+        print(f"  ⚠  ChatOpenAI warmup failed: {errors[0]}")
     return time.perf_counter() - t0
 
 
@@ -399,7 +483,7 @@ def main() -> None:
     step += 1
     print(f"  [{step}/{total_steps}] Ensuring Ollama is running & pulling models …", flush=True)
     tags = _ensure_server()
-    for model in MODELS:
+    for model in PULL_MODELS:
         _pull_model(model, tags)
     print(f"  [{step}/{total_steps}] ok")
 
@@ -481,6 +565,7 @@ def main() -> None:
 
 if __name__ == "__main__":
     try:
+        signal.signal(signal.SIGINT, _handle_sigint)
         main()
     except KeyboardInterrupt:
         sys.exit("\n⚠ Warmup interrupted. Re-run scripts/post_attach_ollama.sh when ready.\n")
