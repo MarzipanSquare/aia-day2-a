@@ -4,7 +4,7 @@ Comprehensive Ollama Warmup for AI Agents Workshop
 Preloads all models and execution paths used across Labs 1-10
 
 This script:
-- Loads llama3.2:1b and llama3.2:3b into memory
+- Loads llama3.2 and llama3.2:1b into memory
 - Exercises tool calling paths (LangChain, SmolAgents, AutoGen)
 - Warms up JSON formatting paths
 - Preloads embedding model for Lab 4
@@ -523,8 +523,8 @@ Examples:
 
     parser.add_argument(
         "--models",
-        default="llama3.2:latest",
-        help="Comma-separated list of models to warm up (default: llama3.2:latest)"
+        default="llama3.2,llama3.2:1b",
+        help="Comma-separated list of models to warm up (default: llama3.2,llama3.2:1b)"
     )
 
     parser.add_argument(
