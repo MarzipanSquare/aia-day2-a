@@ -161,7 +161,7 @@ def generate_once(host: str, model: str, prompt: str, json_mode: bool = False,
 
     try:
         t0 = time.perf_counter()
-        r = requests.post(f"{host}/api/generate", json=payload, timeout=120)
+        r = requests.post(f"{host}/api/generate", json=payload, timeout=180)
         dt = time.perf_counter() - t0
         r.raise_for_status()
 
@@ -190,7 +190,7 @@ def generate_chat(host: str, model: str, messages: list, keep_alive: str = "15m"
 
     try:
         t0 = time.perf_counter()
-        r = requests.post(f"{host}/api/chat", json=payload, timeout=120)
+        r = requests.post(f"{host}/api/chat", json=payload, timeout=180)
         dt = time.perf_counter() - t0
         r.raise_for_status()
         return (True, dt)
