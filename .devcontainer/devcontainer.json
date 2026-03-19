@@ -11,10 +11,6 @@
     },
     "features": {
        "ghcr.io/devcontainers/features/python:1": {},
-       "ghcr.io/devcontainers/features/node:1": {
-               "version": "lts",
-               "nodeGypDependencies": false
-        }
     },
     "customizations": {
         "vscode": {
