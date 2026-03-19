@@ -20,21 +20,21 @@ This will run for a long time while it gets everything ready.
 
 After the initial startup, it will run a script to setup the python environment and install needed python pieces. This will take several more minutes to run. It will look like this while this is running.
 
-![Final prep](./images/aia-2-5.png?raw=true "Final prep")
+![Final prep](./images/aia2a16.png?raw=true "Final prep")
 
 The codespace is ready to use when you see a prompt like the one shown below in its terminal. You will need to hit *Enter* to get a prompt back.
 
-![Ready to use](./images/aia-2-43.png?raw=true "Ready to use")
+![Ready to use](./images/aia2a15.png?raw=true "Ready to use")
 
 <br><br>
 
 **3. Run the *warm-up* script for faster LLM interactions.**
 
 ```
-python scripts/warmup.py --embed --keep-alive 300m --auto-pull
+python scripts/warmup.py --embed --keep-alive 300m --auto-pull  &
 ```
 
-![Run warmup script](./images/aip22.png?raw=true "Run warmup script")
+![Run warmup script](./images/aia2a14.png?raw=true "Run warmup script")
 
 <br><br>
 
