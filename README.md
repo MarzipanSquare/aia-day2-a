@@ -49,7 +49,11 @@ You can either open it in a separate browser instance or open it in the codespac
 
 <br><br>
 
+**NOTE: If your codespace times out and you need to reopen it**
 
+1. Go to https://github.com/your_github_userid/codespaces
+2. Find the codespace in the list, right-click, and select *Open in browser*
+3. Repeat the step from the main section (#4) above to run the warmup script again.
 
 ---
 
