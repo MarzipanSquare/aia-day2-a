@@ -1,7 +1,7 @@
 # Enterprise AI Accelerator Workshop
 ## Day 2 - Part 1 - AI Agents
 ## Session labs 
-## Revision 1.4 - 03/19/26
+## Revision 1.5 - 03/19/26
 
 **Follow the startup instructions in the README.md file IF NOT ALREADY DONE!**
 
@@ -268,7 +268,7 @@ python ../tools/index_pdfs.py --pdf-dir ../knowledge_base_pdfs --chroma-path ./c
 
 You should see output showing the PDFs being processed and chunks being indexed.
 
-![Indexing PDFs](./images/aia-2-43.png?raw=true "Indexing PDFs")
+![Indexing PDFs](./images/aia2a17.png?raw=true "Indexing PDFs")
 
 <br><br>
 
