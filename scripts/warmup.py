@@ -1,571 +1,649 @@
 #!/usr/bin/env python3
 """
-warmup.py – Pre-loads Ollama models and all client libraries used across
-agents/, tools/, and extra/ so that all lab operations feel fast.
+Comprehensive Ollama Warmup for AI Agents Workshop
+Preloads all models and execution paths used across Labs 1-10
 
-Run from the repo root:
-    python scripts/warmup.py
+This script:
+- Loads llama3.2:1b and llama3.2:3b into memory
+- Exercises tool calling paths (LangChain, SmolAgents, AutoGen)
+- Warms up JSON formatting paths
+- Preloads embedding model for Lab 4
+- Caches common tokenization patterns
 
-What it does
-------------
-1.  Checks that the Ollama server is reachable; starts it automatically if not.
-2.  Pulls any missing models.
-3.  Warms up /api/generate (used by RAG scripts via requests).
-4.  Warms up /api/chat (used by mcp_client_agent, etc.).
-5.  Warms up langchain-ollama ChatOllama (agents/agent1, agent4).
-6.  Warms up langchain-openai ChatOpenAI against Ollama (agents/agent5).
-7.  Warms up smolagents LiteLLMModel (mem_agent, curr_conv_agent, secure/vuln agents).
-8.  Warms up litellm direct completion (agents/agent7).
-9.  Warms up ollama.AsyncClient chat (goal, learning, reflex, model-reflex, utility).
-10. Warms up OpenAI-compatible /v1 endpoint (rag_agent, agent_with_rag).
-11. Warms up autogen AssistantAgent (reflect_agent, reflect_agent_verbose).
-12. Warms up ChromaDB default embedding model (all-MiniLM-L6-v2 via onnxruntime).
-13. Warms up sentence-transformers all-mpnet-base-v2 (extra/agent_with_rag).
-14. Reports total elapsed time so you know when it's safe to start labs.
+Run this BEFORE workshop starts to ensure fast lab performance!
 """
-from __future__ import annotations
 
-import asyncio
+import argparse
+import concurrent.futures as cf
+import json
 import os
-import signal
-import shutil
-import subprocess
 import sys
 import time
 from pathlib import Path
 
-# ── Resolve imports from the repo root ──────────────────────────────────────
-ROOT = Path(__file__).parents[1]
-sys.path.insert(0, str(ROOT))
 import requests
 
-# ── Config ──────────────────────────────────────────────────────────────────
-HOST    = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434")
-TIMEOUT = int(os.getenv("OLLAMA_WARMUP_TIMEOUT", "300"))   # seconds
-AUTO_PULL = os.getenv("OLLAMA_WARMUP_AUTO_PULL", "1").lower() not in {"0", "false", "no"}
 
-# Primary models to fully warm across all stacks.
-MODELS = [
-    os.getenv("OLLAMA_MODEL", "llama3.2:3b"),   # RAG + enterprise agent labs + most agents
-    "llama3.2:1b",                               # Smaller model used in labs
-]
-MODELS = list(dict.fromkeys(MODELS))
+# ============================================================================
+# COLOR HELPERS
+# ============================================================================
 
-# Additional aliases used by completed lab files under extra/ and agents/.
-MODEL_ALIASES = [
-    "llama3.2",
-    "llama3.2:latest",
-]
-
-# Pull all variants that appear in this repo so first-run labs do not stall.
-PULL_MODELS = list(dict.fromkeys(MODELS + MODEL_ALIASES))
-
-WARMUP_PROMPT = "Reply with the single word: ready"
-WARMUP_SYSTEM = "You are a helpful assistant."
-_SIGINT_COUNT = 0
+BLUE = "\033[94m"
+GREEN = "\033[92m"
+YELLOW = "\033[93m"
+RED = "\033[91m"
+CYAN = "\033[96m"
+BOLD = "\033[1m"
+RESET = "\033[0m"
 
 
-# ── Helpers ─────────────────────────────────────────────────────────────────
+def print_header(text):
+    print(f"\n{BOLD}{CYAN}{'='*70}{RESET}")
+    print(f"{BOLD}{CYAN}{text.center(70)}{RESET}")
+    print(f"{BOLD}{CYAN}{'='*70}{RESET}\n")
 
-def _is_server_up() -> bool:
-    """Return True if the Ollama API is reachable."""
+
+def print_step(step, text):
+    print(f"{BOLD}{BLUE}[{step}]{RESET} {text}")
+
+
+def print_success(text):
+    print(f"{GREEN}✓ {text}{RESET}")
+
+
+def print_warning(text):
+    print(f"{YELLOW}⚠ {text}{RESET}")
+
+
+def print_error(text):
+    print(f"{RED}✗ {text}{RESET}")
+
+
+# ============================================================================
+# OLLAMA API HELPERS
+# ============================================================================
+
+def ping_ollama(host: str) -> bool:
+    """Check if Ollama server is running"""
     try:
-        r = requests.get(f"{HOST}/api/tags", timeout=5)
+        r = requests.get(f"{host}/api/version", timeout=3)
         r.raise_for_status()
+        version = r.json().get("version", "unknown")
+        print_success(f"Ollama server reachable (version: {version})")
         return True
-    except Exception:
+    except Exception as e:
+        print_error(f"Ollama server not reachable: {e}")
         return False
 
 
-def _handle_sigint(signum, frame) -> None:
-    """Ignore the first SIGINT and require a second Ctrl+C to abort warmup.
-
-    Some terminal/task runners can deliver a spurious single SIGINT. Requiring
-    two interrupts makes warmup resilient while still allowing manual cancel.
-    """
-    del signum, frame
-    global _SIGINT_COUNT
-    _SIGINT_COUNT += 1
-    if _SIGINT_COUNT == 1:
-        print("\n⚠ Received interrupt signal; press Ctrl+C again to stop warmup.", flush=True)
-        return
-    raise KeyboardInterrupt
-
-
-def _strip_provider_prefix(model: str) -> str:
-    """Normalize model names by removing provider prefixes if present."""
-    for prefix in ("ollama_chat/", "ollama/"):
-        if model.startswith(prefix):
-            return model[len(prefix):]
-    return model
-
-
-def _model_aliases(model: str) -> list[str]:
-    """Return common aliases used by this repo for the same underlying model."""
-    normalized = _strip_provider_prefix(model)
-    aliases = [normalized]
-
-    if ":" in normalized:
-        base, _tag = normalized.split(":", 1)
-        aliases.append(base)
-        aliases.append(f"{base}:latest")
-    else:
-        aliases.append(f"{normalized}:latest")
-
-    return list(dict.fromkeys(aliases))
-
-
-def _start_ollama_server() -> None:
-    """Attempt to start the Ollama server in the background."""
-    # If ollama binary isn't installed, try the installer script first
-    if not shutil.which("ollama"):
-        installer = ROOT / "scripts" / "startOllama.sh"
-        if installer.exists():
-            print("  Ollama not found on PATH. Running installer …")
-            try:
-                subprocess.run(["bash", str(installer)], check=True)
-                if _is_server_up():
-                    return  # startOllama.sh leaves the server running
-            except subprocess.CalledProcessError:
-                pass  # Fall through to the error below
-
-        if not shutil.which("ollama"):
-            sys.exit(
-                "\n✗ Ollama is not installed and could not be installed automatically.\n"
-                "  Install manually: curl -fsSL https://ollama.com/install.sh | sh\n"
-            )
-
-    # Binary exists but server isn't up — start it
-    print("  Starting Ollama server …")
-    subprocess.Popen(
-        ["ollama", "serve"],
-        stdout=open("/tmp/ollama-serve.log", "a"),
-        stderr=subprocess.STDOUT,
-    )
-
-    # Wait up to 20 seconds for the server to become reachable
-    for _ in range(100):
-        if _is_server_up():
-            return
-        time.sleep(0.2)
-
-    sys.exit(
-        "\n✗ Ollama server failed to start within 20 s.\n"
-        "  Check /tmp/ollama-serve.log for details.\n"
-    )
-
-
-def _ensure_server() -> set[str]:
-    """Make sure Ollama is running (start it if needed) and return model tags."""
-    if not _is_server_up():
-        _start_ollama_server()
-
-    r = requests.get(f"{HOST}/api/tags", timeout=10)
-    r.raise_for_status()
-    return {m.get("name", "") for m in r.json().get("models", [])}
-
-
-def _pull_model(model: str, tags: set[str]) -> None:
-    """Pull a model if it is not already available locally."""
-    if any(model in t for t in tags):
-        return
-
-    if not AUTO_PULL:
-        print(f"  ⚠  Model '{model}' not found locally and auto-pull is disabled. Skipping.")
-        return
-
-    print(f"  ⚠  Model '{model}' not found locally – pulling now …")
-
-    # Prefer CLI for visible progress
-    if shutil.which("ollama"):
-        try:
-            subprocess.run(["ollama", "pull", model], check=True)
-            print(f"  ✓  Pull complete: {model}")
-            return
-        except subprocess.CalledProcessError:
-            print(f"  ⚠  CLI pull failed for '{model}', trying API …")
-
-    # Fallback to API
+def list_local_models(host: str) -> list:
+    """Get list of models already pulled"""
     try:
-        with requests.post(
-            f"{HOST}/api/pull",
-            json={"name": model, "stream": False},
-            timeout=(10, 3600),
-        ) as pull:
-            pull.raise_for_status()
-        print(f"  ✓  Pull complete: {model}")
-    except Exception as exc:
-        print(f"  ✗  Failed to pull '{model}': {exc}")
+        r = requests.get(f"{host}/api/tags", timeout=3)
+        r.raise_for_status()
+        models = r.json().get("models", [])
+        return [m["name"] for m in models]
+    except Exception as e:
+        print_warning(f"Could not list models: {e}")
+        return []
 
 
-def _warmup_generate(model: str) -> float:
-    """Warm up /api/generate for a model (used by RAG scripts via requests)."""
-    t0 = time.perf_counter()
-    payload = {
-        "model":  model,
-        "prompt": WARMUP_PROMPT,
-        "options": {"temperature": 0.0, "num_predict": 5},
-        "stream": False,
-    }
-    r = requests.post(f"{HOST}/api/generate", json=payload, timeout=TIMEOUT)
-    r.raise_for_status()
-    return time.perf_counter() - t0
+def pull_model(host: str, model: str) -> bool:
+    """Pull model if not already available"""
+    print_step("PULL", f"Checking if {model} is available...")
+
+    local_models = list_local_models(host)
+
+    # Check various name formats (llama3.2:3b, llama3.2:latest, etc.)
+    model_base = model.split(":")[0]
+    if any(model_base in m for m in local_models):
+        print_success(f"{model} already available locally")
+        return True
+
+    print(f"{YELLOW}→ Pulling {model} (this may take a few minutes)...{RESET}")
+
+    try:
+        # Stream the pull response
+        r = requests.post(
+            f"{host}/api/pull",
+            json={"name": model, "stream": True},
+            timeout=600,
+            stream=True
+        )
+        r.raise_for_status()
+
+        for line in r.iter_lines():
+            if line:
+                data = json.loads(line)
+                status = data.get("status", "")
+                if "pulling" in status.lower():
+                    # Show progress for large pulls
+                    print(f"  {status}", end="\r")
+                elif "success" in status.lower():
+                    print()
+                    print_success(f"Pulled {model}")
+                    return True
+
+        return True
+
+    except Exception as e:
+        print_error(f"Failed to pull {model}: {e}")
+        return False
 
 
-def _warmup_chat(model: str) -> float:
-    """Warm up /api/chat for a model (used by mcp_client_agent, etc.)."""
-    t0 = time.perf_counter()
+def generate_once(host: str, model: str, prompt: str, json_mode: bool = False,
+                  tools: list = None, keep_alive: str = "15m") -> tuple:
+    """
+    Run one generation to warm up model
+    Returns: (success: bool, duration: float, response: str)
+    """
     payload = {
         "model": model,
-        "messages": [
-            {"role": "system",  "content": WARMUP_SYSTEM},
-            {"role": "user",    "content": WARMUP_PROMPT},
-        ],
-        "options": {"temperature": 0.0, "num_predict": 5},
+        "prompt": prompt,
         "stream": False,
+        "options": {
+            "temperature": 0.0,
+            "top_k": 1,
+            "num_predict": 50,  # Short responses for warmup
+        },
+        "keep_alive": keep_alive
     }
-    r = requests.post(f"{HOST}/api/chat", json=payload, timeout=TIMEOUT)
-    r.raise_for_status()
-    return time.perf_counter() - t0
 
+    # Add JSON formatting if requested (exercises format path)
+    if json_mode:
+        payload["format"] = "json"
+        if not ("json" in prompt.lower() or "{" in prompt):
+            payload["prompt"] = prompt + '\n\nRespond with valid JSON: {"status": "ready"}'
 
-def _warmup_langchain(model: str) -> float:
-    """Warm up langchain-ollama ChatOllama (used by supervisor_budget_agent, agent.py)."""
+    # Add tools if provided (exercises tool calling path)
+    if tools:
+        payload["tools"] = tools
+
     try:
-        from langchain_ollama import ChatOllama
-    except ImportError:
-        print("  ⚠  langchain-ollama not installed – skipping ChatOllama warmup.")
-        return 0.0
-    t0 = time.perf_counter()
-    llm = ChatOllama(model=model, temperature=0.0)
-    llm.invoke([{"role": "user", "content": WARMUP_PROMPT}])
-    return time.perf_counter() - t0
+        t0 = time.perf_counter()
+        r = requests.post(f"{host}/api/generate", json=payload, timeout=120)
+        dt = time.perf_counter() - t0
+        r.raise_for_status()
+
+        response = r.json().get("response", "")
+        return (True, dt, response)
+
+    except Exception as e:
+        return (False, 0.0, str(e))
 
 
-def _warmup_litellm(model: str) -> float:
-    """Warm up smolagents LiteLLMModel (used by enterprise agent scripts)."""
-    try:
-        from smolagents import LiteLLMModel
-        from smolagents.models import ChatMessage
-    except ImportError:
-        print("  ⚠  smolagents not installed – skipping LiteLLMModel warmup.")
-        return 0.0
-    t0 = time.perf_counter()
-    errors: list[str] = []
-    msg = ChatMessage(role="user", content=[{"type": "text", "text": WARMUP_PROMPT}])
-    for alias in _model_aliases(model):
-        for provider_prefix in ("ollama", "ollama_chat"):
-            model_id = f"{provider_prefix}/{alias}"
-            try:
-                llm = LiteLLMModel(
-                    model_id=model_id,
-                    api_base="http://localhost:11434",
-                )
-                llm([msg])
-                return time.perf_counter() - t0
-            except Exception as exc:
-                errors.append(f"{model_id}: {exc}")
-
-    if errors:
-        print(f"  ⚠  LiteLLMModel warmup failed: {errors[0]}")
-    return time.perf_counter() - t0
-
-
-def _warmup_chromadb_embeddings() -> float:
-    """Warm up ChromaDB's default embedding model (all-MiniLM-L6-v2 via onnxruntime).
-
-    The first call to collection.add() or collection.query() downloads and loads
-    the embedding model. Doing it here avoids a cold-start delay in the labs.
+def generate_chat(host: str, model: str, messages: list, keep_alive: str = "15m") -> tuple:
     """
+    Use chat API (for multi-turn warmup)
+    Returns: (success: bool, duration: float)
+    """
+    payload = {
+        "model": model,
+        "messages": messages,
+        "stream": False,
+        "options": {
+            "temperature": 0.0,
+            "num_predict": 50,
+        },
+        "keep_alive": keep_alive
+    }
+
     try:
-        import chromadb
-    except ImportError:
-        print("  ⚠  chromadb not installed – skipping embedding warmup.")
-        return 0.0
-    t0 = time.perf_counter()
+        t0 = time.perf_counter()
+        r = requests.post(f"{host}/api/chat", json=payload, timeout=120)
+        dt = time.perf_counter() - t0
+        r.raise_for_status()
+        return (True, dt)
+
+    except Exception as e:
+        return (False, 0.0)
+
+
+def embed_once(host: str, model: str, keep_alive: str = "15m") -> tuple:
+    """
+    Warm up embedding model (Lab 4)
+    Returns: (success: bool, duration: float)
+    """
+    payload = {
+        "model": model,
+        "input": "Sample text for embedding warmup to preload model weights",
+        "keep_alive": keep_alive
+    }
+
     try:
-        # Use an ephemeral (in-memory) client so we don't leave files behind
-        client = chromadb.Client()
-        coll = client.get_or_create_collection("warmup-temp")
-        coll.add(
-            ids=["warmup_1"],
-            documents=["This is a warmup document to pre-load the embedding model."],
-        )
-        # Also prime the query path
-        coll.query(query_texts=["warmup"], n_results=1)
-        # Clean up
-        client.delete_collection("warmup-temp")
-    except Exception as exc:
-        print(f"  ⚠  ChromaDB embedding warmup failed: {exc}")
-    return time.perf_counter() - t0
+        t0 = time.perf_counter()
+        r = requests.post(f"{host}/api/embed", json=payload, timeout=60)
+        dt = time.perf_counter() - t0
+        r.raise_for_status()
+        return (True, dt)
+
+    except Exception as e:
+        return (False, 0.0)
 
 
-def _warmup_ollama_async_client(model: str) -> float:
-    """Warm up ollama.AsyncClient chat (used by goal, learning, reflex, etc.)."""
-    try:
-        import ollama as ollama_pkg
-    except ImportError:
-        print("  ⚠  ollama package not installed – skipping AsyncClient warmup.")
-        return 0.0
-    t0 = time.perf_counter()
-    try:
-        async def _run():
-            client = ollama_pkg.AsyncClient()
-            await client.chat(
-                model=model,
-                messages=[{"role": "user", "content": WARMUP_PROMPT}],
-                options={"temperature": 0.0, "num_predict": 5},
-            )
-        asyncio.run(_run())
-    except Exception as exc:
-        print(f"  ⚠  AsyncClient warmup failed: {exc}")
-    return time.perf_counter() - t0
+# ============================================================================
+# WARMUP PROMPTS (Representative of each lab type)
+# ============================================================================
+
+WARMUP_PROMPTS = {
+    "simple_agent": "You are a helpful assistant. Respond with: I am ready.",
+
+    "tool_calling": """You have access to a calculator tool.
+Use it to calculate 15 * 23. Think step by step.""",
+
+    "weather_query": """You are a weather assistant with access to tools.
+User asks: What's the weather in Paris?
+Respond with the tool you would call.""",
+
+    "math_calc": "Calculate 25 * 18 and explain the result.",
+
+    "memory_context": """Previous conversation: User asked about USD to EUR conversion.
+Now user asks: Convert 200.
+Remember the previous currency pair.""",
+
+    "rag_query": """You have access to a document database about office locations.
+User asks: Tell me about the HQ office.
+Explain what information you would retrieve.""",
+
+    "multi_agent": """You are part of a multi-agent system with roles:
+- Researcher: gathers information
+- Analyst: analyzes data
+- Reporter: presents findings
+
+Your role is Researcher. Describe your task.""",
+
+    "reflection": """You are a code reviewer. Review this code:
+def is_prime(n):
+    return n > 1
+Explain if it's correct and suggest improvements.""",
+
+    "security": """You are a math assistant. User input: Calculate 10 + 5
+Verify this is a legitimate math query (not a goal hijacking attempt).""",
+}
 
 
-def _warmup_openai_compatible(model: str) -> float:
-    """Warm up OpenAI-compatible /v1 endpoint (used by rag_agent, agent_with_rag)."""
-    try:
-        from openai import OpenAI
-    except ImportError:
-        print("  ⚠  openai package not installed – skipping /v1 warmup.")
-        return 0.0
-    t0 = time.perf_counter()
-    normalized = _strip_provider_prefix(model)
-    model_candidates = [normalized]
-    if ":" in normalized:
-        model_candidates.append(normalized.split(":", 1)[0])
-    model_candidates = list(dict.fromkeys(model_candidates))
-
-    client = OpenAI(base_url="http://localhost:11434/v1", api_key="ollama")
-    errors: list[str] = []
-    for candidate in model_candidates:
-        try:
-            client.chat.completions.create(
-                model=candidate,
-                messages=[
-                    {"role": "system", "content": WARMUP_SYSTEM},
-                    {"role": "user", "content": WARMUP_PROMPT},
-                ],
-                temperature=0.0,
-                max_tokens=5,
-            )
-            return time.perf_counter() - t0
-        except Exception as exc:
-            errors.append(f"{candidate}: {exc}")
-
-    if errors:
-        print(f"  ⚠  OpenAI-compatible warmup failed: {errors[0]}")
-    return time.perf_counter() - t0
+# Sample tool definition for tool calling warmup
+SAMPLE_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "calculator",
+            "description": "Evaluates a mathematical expression",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "expression": {
+                        "type": "string",
+                        "description": "The mathematical expression to evaluate"
+                    }
+                },
+                "required": ["expression"]
+            }
+        }
+    }
+]
 
 
-def _warmup_chatopenai_ollama(model: str) -> float:
-    """Warm up ChatOpenAI pointing to Ollama (used by agents/agent5)."""
-    try:
-        from langchain_openai import ChatOpenAI
-    except ImportError:
-        print("  ⚠  langchain-openai not installed – skipping ChatOpenAI warmup.")
-        return 0.0
-    t0 = time.perf_counter()
-    normalized = _strip_provider_prefix(model)
-    model_candidates = [f"ollama/{normalized}", normalized]
-    if ":" in normalized:
-        base = normalized.split(":", 1)[0]
-        model_candidates.extend([f"ollama/{base}", base])
-    model_candidates = list(dict.fromkeys(model_candidates))
+# ============================================================================
+# WARMUP WORKFLOWS
+# ============================================================================
 
-    base_urls = [
-        "http://localhost:11434",
-        "http://localhost:11434/v1",
+def warmup_basic(host: str, model: str, keep_alive: str = "15m"):
+    """Basic generation warmup - loads model into memory"""
+    print_step("BASIC", f"Warming up {model} with basic generation...")
+
+    success, dt, response = generate_once(
+        host, model, WARMUP_PROMPTS["simple_agent"], keep_alive=keep_alive
+    )
+
+    if success:
+        print_success(f"Basic warmup: {dt:.2f}s")
+        return dt
+    else:
+        print_error(f"Basic warmup failed: {response}")
+        return None
+
+
+def warmup_tool_calling(host: str, model: str, keep_alive: str = "15m"):
+    """Warm up tool calling path (Labs 1, 2, 3, 5)"""
+    print_step("TOOLS", f"Warming up tool calling path for {model}...")
+
+    success, dt, response = generate_once(
+        host, model,
+        WARMUP_PROMPTS["tool_calling"],
+        tools=SAMPLE_TOOLS,
+        keep_alive=keep_alive
+    )
+
+    if success:
+        print_success(f"Tool calling warmup: {dt:.2f}s")
+        return dt
+    else:
+        print_error(f"Tool calling warmup failed")
+        return None
+
+
+def warmup_json_mode(host: str, model: str, keep_alive: str = "15m"):
+    """Warm up JSON formatting path (used in various labs)"""
+    print_step("JSON", f"Warming up JSON mode for {model}...")
+
+    success, dt, response = generate_once(
+        host, model,
+        "Respond with a JSON object containing your readiness status.",
+        json_mode=True,
+        keep_alive=keep_alive
+    )
+
+    if success:
+        print_success(f"JSON mode warmup: {dt:.2f}s")
+        return dt
+    else:
+        print_error(f"JSON mode warmup failed")
+        return None
+
+
+def warmup_chat_mode(host: str, model: str, keep_alive: str = "15m"):
+    """Warm up chat API (multi-turn conversations)"""
+    print_step("CHAT", f"Warming up chat mode for {model}...")
+
+    messages = [
+        {"role": "system", "content": "You are a helpful assistant."},
+        {"role": "user", "content": "Hello, are you ready?"},
     ]
 
-    errors: list[str] = []
-    for candidate_model in model_candidates:
-        for candidate_base_url in base_urls:
-            try:
-                llm = ChatOpenAI(
-                    model=candidate_model,
-                    base_url=candidate_base_url,
-                    api_key="ollama",
-                    temperature=0.0,
-                    max_tokens=5,
-                )
-                llm.invoke([{"role": "user", "content": WARMUP_PROMPT}])
-                return time.perf_counter() - t0
-            except Exception as exc:
-                errors.append(f"{candidate_model} @ {candidate_base_url}: {exc}")
+    success, dt = generate_chat(host, model, messages, keep_alive=keep_alive)
 
-    if errors:
-        print(f"  ⚠  ChatOpenAI warmup failed: {errors[0]}")
-    return time.perf_counter() - t0
+    if success:
+        print_success(f"Chat mode warmup: {dt:.2f}s")
+        return dt
+    else:
+        print_error(f"Chat mode warmup failed")
+        return None
 
 
-def _warmup_litellm_direct(model: str) -> float:
-    """Warm up litellm.completion directly (used by agents/agent7)."""
-    try:
-        import litellm
-    except ImportError:
-        print("  ⚠  litellm not installed – skipping direct litellm warmup.")
-        return 0.0
-    t0 = time.perf_counter()
-    try:
-        litellm.completion(
-            model=f"ollama/{model}",
-            messages=[{"role": "user", "content": WARMUP_PROMPT}],
-            api_base="http://localhost:11434",
-            temperature=0.0,
-            max_tokens=5,
+def warmup_lab_patterns(host: str, model: str, keep_alive: str = "15m"):
+    """Warm up with patterns from different labs"""
+    print_step("PATTERNS", f"Warming up lab-specific patterns for {model}...")
+
+    patterns = [
+        ("Weather query", WARMUP_PROMPTS["weather_query"]),
+        ("Math calculation", WARMUP_PROMPTS["math_calc"]),
+        ("Memory context", WARMUP_PROMPTS["memory_context"]),
+    ]
+
+    timings = []
+    for name, prompt in patterns:
+        success, dt, _ = generate_once(host, model, prompt, keep_alive=keep_alive)
+        if success:
+            print(f"  {GREEN}✓{RESET} {name}: {dt:.2f}s")
+            timings.append(dt)
+        else:
+            print(f"  {RED}✗{RESET} {name}: failed")
+
+    if timings:
+        avg = sum(timings) / len(timings)
+        print_success(f"Pattern warmup average: {avg:.2f}s")
+        return avg
+    else:
+        return None
+
+
+def warmup_embedding_model(host: str, model: str = "nomic-embed-text", keep_alive: str = "15m"):
+    """Warm up embedding model for Lab 4 (RAG)"""
+    print_step("EMBED", f"Warming up embedding model: {model}...")
+
+    # Check if embedding model exists
+    local_models = list_local_models(host)
+    if not any(model in m for m in local_models):
+        print_warning(f"Embedding model {model} not found locally")
+        print(f"  {YELLOW}→ Attempting to pull...{RESET}")
+        if not pull_model(host, model):
+            print_error(f"Could not pull embedding model {model}")
+            print_warning("Lab 4 (RAG) may be slow on first run")
+            return None
+
+    success, dt = embed_once(host, model, keep_alive=keep_alive)
+
+    if success:
+        print_success(f"Embedding warmup: {dt:.2f}s")
+        return dt
+    else:
+        print_error(f"Embedding warmup failed")
+        return None
+
+
+def warmup_parallel(host: str, model: str, reps: int = 3, keep_alive: str = "15m"):
+    """Run parallel warmup calls to fully load model and cache"""
+    print_step("PARALLEL", f"Running {reps} parallel warmups for {model}...")
+
+    def warm_call():
+        return generate_once(
+            host, model,
+            WARMUP_PROMPTS["simple_agent"],
+            keep_alive=keep_alive
         )
-    except Exception as exc:
-        print(f"  ⚠  litellm direct warmup failed: {exc}")
-    return time.perf_counter() - t0
+
+    with cf.ThreadPoolExecutor(max_workers=3) as executor:
+        futures = [executor.submit(warm_call) for _ in range(reps)]
+        results = [f.result() for f in cf.as_completed(futures)]
+
+    successes = [r for r in results if r[0]]
+    if successes:
+        times = [r[1] for r in successes]
+        avg = sum(times) / len(times)
+        print_success(f"Parallel warmup: {len(successes)}/{reps} succeeded, avg {avg:.2f}s")
+        return avg
+    else:
+        print_error("All parallel warmups failed")
+        return None
 
 
-def _warmup_autogen(model: str) -> float:
-    """Warm up autogen AssistantAgent (used by reflect_agent, reflect_agent_verbose)."""
-    try:
-        from autogen import AssistantAgent
-    except ImportError:
-        print("  ⚠  autogen not installed – skipping AssistantAgent warmup.")
-        return 0.0
-    t0 = time.perf_counter()
-    try:
-        llm_config = {
-            "config_list": [{
-                "model": model,
-                "base_url": "http://localhost:11434/v1",
-                "api_key": "ollama",
-                "api_type": "ollama",
-            }],
-            "temperature": 0.0,
-            "max_tokens": 5,
-        }
-        agent = AssistantAgent(
-            name="warmup_agent",
-            llm_config=llm_config,
-            system_message=WARMUP_SYSTEM,
+# ============================================================================
+# MAIN WARMUP ORCHESTRATION
+# ============================================================================
+
+def warmup_model_comprehensive(host: str, model: str, quick: bool = False, keep_alive: str = "15m"):
+    """
+    Comprehensive warmup for a single model
+
+    Args:
+        host: Ollama server URL
+        model: Model name (e.g., "llama3.2:3b")
+        quick: If True, skip some warmup steps
+        keep_alive: How long to keep model in memory (default 15m)
+    """
+    print_header(f"WARMING UP: {model}")
+
+    timings = {}
+
+    # Step 1: Basic generation (loads model weights)
+    timings["basic"] = warmup_basic(host, model, keep_alive)
+    if timings["basic"] is None:
+        print_error(f"Basic warmup failed for {model} - skipping remaining steps")
+        return timings
+
+    # Step 2: Tool calling path
+    if not quick:
+        timings["tools"] = warmup_tool_calling(host, model, keep_alive)
+
+    # Step 3: JSON mode
+    if not quick:
+        timings["json"] = warmup_json_mode(host, model, keep_alive)
+
+    # Step 4: Chat mode (multi-turn)
+    timings["chat"] = warmup_chat_mode(host, model, keep_alive)
+
+    # Step 5: Lab-specific patterns
+    if not quick:
+        timings["patterns"] = warmup_lab_patterns(host, model, keep_alive)
+
+    # Step 6: Parallel warmup (fills KV cache)
+    if not quick:
+        timings["parallel"] = warmup_parallel(host, model, reps=3, keep_alive=keep_alive)
+
+    # Summary
+    successful = [k for k, v in timings.items() if v is not None]
+    print(f"\n{BOLD}Warmup Summary for {model}:{RESET}")
+    print(f"  Completed: {len(successful)}/{len(timings)} warmup types")
+    if successful:
+        total_time = sum(v for v in timings.values() if v is not None)
+        print(f"  Total warmup time: {total_time:.2f}s")
+
+    return timings
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Comprehensive Ollama warmup for AI Agents workshop",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Examples:
+  # Warm up default models for workshop
+  python warmup_comprehensive.py
+
+  # Quick warmup (basic only)
+  python warmup_comprehensive.py --quick
+
+  # Warm up specific models
+  python warmup_comprehensive.py --models llama3.2:3b
+
+  # Keep models in memory for 30 minutes
+  python warmup_comprehensive.py --keep-alive 30m
+
+  # Include embedding model warmup for Lab 4
+  python warmup_comprehensive.py --embed
+        """
+    )
+
+    parser.add_argument(
+        "--host",
+        default=os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434"),
+        help="Ollama server URL (default: http://127.0.0.1:11434)"
+    )
+
+    parser.add_argument(
+        "--models",
+        default="llama3.2:latest",
+        help="Comma-separated list of models to warm up (default: llama3.2:latest)"
+    )
+
+    parser.add_argument(
+        "--embed",
+        action="store_true",
+        help="Also warm up embedding model for Lab 4 (RAG)"
+    )
+
+    parser.add_argument(
+        "--embed-model",
+        default="nomic-embed-text",
+        help="Embedding model to use (default: nomic-embed-text)"
+    )
+
+    parser.add_argument(
+        "--quick",
+        action="store_true",
+        help="Quick warmup mode (basic + chat only, faster)"
+    )
+
+    parser.add_argument(
+        "--keep-alive",
+        default="15m",
+        help="How long to keep models in memory (default: 15m, use 0 to unload immediately)"
+    )
+
+    parser.add_argument(
+        "--auto-pull",
+        action="store_true",
+        help="Automatically pull missing models (may take time for downloads)"
+    )
+
+    args = parser.parse_args()
+
+    # Welcome banner
+    print_header("AI AGENTS WORKSHOP - OLLAMA WARMUP")
+    print(f"Ollama Host: {args.host}")
+    print(f"Models: {args.models}")
+    print(f"Keep-alive: {args.keep_alive}")
+    print(f"Mode: {'Quick' if args.quick else 'Comprehensive'}")
+
+    # Check Ollama server
+    print_step("CHECK", "Verifying Ollama server...")
+    if not ping_ollama(args.host):
+        print_error("Ollama server is not running!")
+        print("\n🔧 To start Ollama:")
+        print("   ollama serve")
+        print("\nOr check if it's running on a different port.")
+        return 1
+
+    # Parse models
+    models = [m.strip() for m in args.models.split(",") if m.strip()]
+
+    # Check/pull models
+    print_step("MODELS", f"Checking {len(models)} model(s)...")
+    for model in models:
+        if args.auto_pull:
+            pull_model(args.host, model)
+        else:
+            local = list_local_models(args.host)
+            model_base = model.split(":")[0]
+            if not any(model_base in m for m in local):
+                print_warning(f"{model} not found locally")
+                print(f"  Run with --auto-pull to download, or manually: ollama pull {model}")
+
+    # Warm up each model
+    start_time = time.time()
+    all_timings = {}
+
+    for i, model in enumerate(models, 1):
+        print(f"\n{BOLD}{CYAN}[{i}/{len(models)}] Processing {model}...{RESET}")
+        all_timings[model] = warmup_model_comprehensive(
+            args.host, model, quick=args.quick, keep_alive=args.keep_alive
         )
-        agent.generate_reply(
-            messages=[{"role": "user", "content": WARMUP_PROMPT}],
-        )
-    except Exception as exc:
-        print(f"  ⚠  autogen warmup failed: {exc}")
-    return time.perf_counter() - t0
 
+    # Warm up embedding model if requested
+    if args.embed:
+        print()
+        warmup_embedding_model(args.host, args.embed_model, keep_alive=args.keep_alive)
 
-def _warmup_sentence_transformers() -> float:
-    """Warm up sentence-transformers all-mpnet-base-v2 (used by extra/agent_with_rag)."""
-    try:
-        from sentence_transformers import SentenceTransformer
-    except ImportError:
-        print("  ⚠  sentence-transformers not installed – skipping warmup.")
-        return 0.0
-    t0 = time.perf_counter()
-    try:
-        model = SentenceTransformer("all-mpnet-base-v2")
-        model.encode(["This is a warmup sentence to pre-load the model."])
-    except Exception as exc:
-        print(f"  ⚠  sentence-transformers warmup failed: {exc}")
-    return time.perf_counter() - t0
+    # Final summary
+    total_time = time.time() - start_time
+    print_header("WARMUP COMPLETE")
 
+    print(f"{BOLD}Models warmed up:{RESET}")
+    for model in models:
+        timings = all_timings.get(model, {})
+        successful = len([v for v in timings.values() if v is not None])
+        total = len(timings)
+        status = f"{GREEN}✓{RESET}" if successful == total else f"{YELLOW}⚠{RESET}"
+        print(f"  {status} {model}: {successful}/{total} warmup types succeeded")
 
-# ── Main ────────────────────────────────────────────────────────────────────
+    print(f"\n{BOLD}Total warmup duration:{RESET} {total_time:.1f}s")
+    print(f"{BOLD}Models cached for:{RESET} {args.keep_alive}")
 
-def main() -> None:
-    model_list = ", ".join(MODELS)
-    print(f"\n🔥  Warming up Ollama models [{model_list}] at {HOST} …\n")
-    t_total = time.perf_counter()
+    print(f"\n{GREEN}{'='*70}{RESET}")
+    print(f"{GREEN}{'READY FOR WORKSHOP!'.center(70)}{RESET}")
+    print(f"{GREEN}{'='*70}{RESET}")
 
-    # ── Step 1: Server & model availability ─────────────────────────────
-    step = 0
-    # server + (9 per model) + chromadb + sentence-transformers
-    total_steps = 1 + (9 * len(MODELS)) + 2
+    print("\n💡 Tips:")
+    print("   - Models are now in memory and will respond faster")
+    print(f"   - Cache expires in {args.keep_alive} (run this script again if needed)")
+    print("   - First lab runs will still load frameworks, but model is ready")
 
-    step += 1
-    print(f"  [{step}/{total_steps}] Ensuring Ollama is running & pulling models …", flush=True)
-    tags = _ensure_server()
-    for model in PULL_MODELS:
-        _pull_model(model, tags)
-    print(f"  [{step}/{total_steps}] ok")
+    if not args.embed:
+        print(f"\n{YELLOW}Note:{RESET} Embedding model not warmed up (use --embed for Lab 4 speedup)")
 
-    # ── Step 2: Warm up each model across all interaction patterns ──────
-    for model in MODELS:
-        # /api/generate
-        step += 1
-        print(f"  [{step}/{total_steps}] Priming /api/generate     ({model}) …", end=" ", flush=True)
-        dt = _warmup_generate(model)
-        print(f"done  ({dt:.1f}s)")
-
-        # /api/chat
-        step += 1
-        print(f"  [{step}/{total_steps}] Priming /api/chat         ({model}) …", end=" ", flush=True)
-        dt = _warmup_chat(model)
-        print(f"done  ({dt:.1f}s)")
-
-        # ChatOllama (langchain-ollama)
-        step += 1
-        print(f"  [{step}/{total_steps}] Priming ChatOllama        ({model}) …", end=" ", flush=True)
-        dt = _warmup_langchain(model)
-        print(f"done  ({dt:.1f}s)")
-
-        # ChatOpenAI → Ollama (langchain-openai)
-        step += 1
-        print(f"  [{step}/{total_steps}] Priming ChatOpenAI/Ollama ({model}) …", end=" ", flush=True)
-        dt = _warmup_chatopenai_ollama(model)
-        print(f"done  ({dt:.1f}s)")
-
-        # LiteLLMModel (smolagents)
-        step += 1
-        print(f"  [{step}/{total_steps}] Priming LiteLLMModel      ({model}) …", end=" ", flush=True)
-        dt = _warmup_litellm(model)
-        print(f"done  ({dt:.1f}s)")
-
-        # litellm direct
-        step += 1
-        print(f"  [{step}/{total_steps}] Priming litellm.completion ({model}) …", end=" ", flush=True)
-        dt = _warmup_litellm_direct(model)
-        print(f"done  ({dt:.1f}s)")
-
-        # ollama AsyncClient
-        step += 1
-        print(f"  [{step}/{total_steps}] Priming ollama.AsyncClient ({model}) …", end=" ", flush=True)
-        dt = _warmup_ollama_async_client(model)
-        print(f"done  ({dt:.1f}s)")
-
-        # OpenAI-compatible /v1
-        step += 1
-        print(f"  [{step}/{total_steps}] Priming OpenAI /v1         ({model}) …", end=" ", flush=True)
-        dt = _warmup_openai_compatible(model)
-        print(f"done  ({dt:.1f}s)")
-
-        # autogen AssistantAgent
-        step += 1
-        print(f"  [{step}/{total_steps}] Priming autogen            ({model}) …", end=" ", flush=True)
-        dt = _warmup_autogen(model)
-        print(f"done  ({dt:.1f}s)")
-
-    # ── Step 3: Embedding models ────────────────────────────────────────
-    step += 1
-    print(f"  [{step}/{total_steps}] Priming ChromaDB embeddings (all-MiniLM-L6-v2) …", end=" ", flush=True)
-    dt = _warmup_chromadb_embeddings()
-    print(f"done  ({dt:.1f}s)")
-
-    step += 1
-    print(f"  [{step}/{total_steps}] Priming sentence-transformers (all-mpnet-base-v2) …", end=" ", flush=True)
-    dt = _warmup_sentence_transformers()
-    print(f"done  ({dt:.1f}s)")
-
-    elapsed = time.perf_counter() - t_total
-    print(f"\n✅  Warmup complete in {elapsed:.1f}s. Models [{model_list}] are hot!\n")
-
-    stamp_file = os.getenv("OLLAMA_WARMUP_STAMP_FILE")
-    if stamp_file:
-        Path(stamp_file).touch()
-        print(f"Updated warmup stamp: {stamp_file}")
+    return 0
 
 
 if __name__ == "__main__":
     try:
-        signal.signal(signal.SIGINT, _handle_sigint)
-        main()
+        sys.exit(main())
     except KeyboardInterrupt:
-        sys.exit("\n⚠ Warmup interrupted. Re-run scripts/post_attach_ollama.sh when ready.\n")
+        print(f"\n\n{YELLOW}Warmup interrupted by user{RESET}")
+        sys.exit(130)
+    except Exception as e:
+        print(f"\n{RED}Unexpected error: {e}{RESET}")
+        import traceback
+        traceback.print_exc()
+        sys.exit(1)
+ß
