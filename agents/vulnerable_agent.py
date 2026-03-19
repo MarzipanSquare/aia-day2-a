@@ -5,7 +5,11 @@ This agent has over-provisioned tools and no security controls.
 """
 
 import os
+import warnings
 from smolagents import ToolCallingAgent, LiteLLMModel, tool
+
+# Suppress Pydantic serialization warnings from litellm/Ollama response parsing
+warnings.filterwarnings("ignore", message="Pydantic serializer warnings")
 
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "llama3.2:1b")
 
