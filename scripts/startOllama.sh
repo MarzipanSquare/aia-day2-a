@@ -54,7 +54,15 @@ done
 if ! curl -fsS http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
   echo "ERROR: ollama server did not start. Log:"
   tail -n 200 /tmp/ollama-serve.log || true
-#  kill "$pid" >/dev/null 2>&1 || true
+  kill "$pid" >/dev/null 2>&1 || true
   exit 1
 fi
-# Model pulls and warmup are handled by scripts/warmup.py
+
+# ---- Pull model(s) ----
+ollama pull llama3.2
+ollama pull llama3.2:3b
+ollama list
+
+# ---- Stop server ----
+kill "$pid" >/dev/null 2>&1 || true
+wait "$pid" 2>/dev/null || true
