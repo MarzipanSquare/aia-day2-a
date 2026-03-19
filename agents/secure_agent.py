@@ -5,10 +5,14 @@ Merge from ../extra/enterprise_agent_secure_lab.txt to complete all 5 security l
 """
 
 import os
+import warnings
 from smolagents import ToolCallingAgent, LiteLLMModel, tool
 import re
 import json
 import datetime
+
+# Suppress Pydantic serialization warnings from litellm/Ollama response parsing
+warnings.filterwarnings("ignore", message="Pydantic serializer warnings")
 
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "llama3.2:1b")
 
@@ -132,3 +136,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
