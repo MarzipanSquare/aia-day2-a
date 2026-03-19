@@ -59,6 +59,7 @@ if ! curl -fsS http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
 fi
 
 # ---- Pull model(s) ----
+ollama pull llama3.2:1b
 ollama pull llama3.2
 ollama pull llama3.2:3b
 ollama list
