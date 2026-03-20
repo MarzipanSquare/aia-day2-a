@@ -309,21 +309,26 @@ How can I return a product?
 ```
 The agent will provide a detailed answer with sources.
 
-**Follow-up (demonstrating memory):**
+![Agent memory in action](./images/aia2a18.png?raw=true "Agent memory in action")
+
+8. Then try a follow up question, like the one below:
+   
 ```
 Tell me more about the timeframe
 ```
+
 Notice: The agent detects this as a follow-up and includes conversation context!
 
-<br><br>
 
-8. You'll see the agent's intelligence in action:
+![Agent memory in action](./images/aia2a19.png?raw=true "Agent memory in action")
+
+
+This shows the agent's intelligence in action:
    - **[AGENT MEMORY]** messages when it detects follow-ups
    - **[RETRIEVE]** with caching (may say "Using cached results")
    - **Memory status** showing conversation length and cached queries
    - Contextual answers like "As we discussed earlier..."
 
-![Agent memory in action](./images/aia-2-18.png?raw=true "Agent memory in action")
 
 <br><br>
 
@@ -337,7 +342,9 @@ Then follow with:
 What about national?
 ```
 
-The agent understands "national" refers to shipping without you saying "national shipping costs"!
+The agent understands "national" refers to shipping without you saying "national shipping costs".
+
+![Agent memory in action](./images/aia2a20.png?raw=true "Agent memory in action")
 
 <br><br>
 
@@ -351,6 +358,8 @@ The agent understands "national" refers to shipping without you saying "national
 <br><br>
 
 11. After exploring, type `exit` to quit. The agent will show how many queries it processed.
+
+<br><br>
 
 **Key Takeaways - What Makes This an Agent:**
 - **Memory & State**: Unlike simple RAG, this agent maintains conversation history
