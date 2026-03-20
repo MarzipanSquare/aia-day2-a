@@ -88,17 +88,23 @@ def list_local_models(host: str) -> list:
         return []
 
 
+def is_model_available(host: str, model: str) -> bool:
+    """Check if Ollama model (exact or variant) is available locally."""
+    local_models = list_local_models(host)
+    if model in local_models:
+        return True
+    model_base = model.split(":")[0]
+    # Include prefixes like llama3.2:1b, llama3.2:latest etc.
+    return any(m == model_base or m.startswith(f"{model_base}:") for m in local_models)
+
+
 def pull_model(host: str, model: str) -> bool:
     """Pull model if not already available"""
-    print_step("PULL", f"Checking if {model} is available...")
-
-    local_models = list_local_models(host)
-
-    # Check various name formats (llama3.2:3b, llama3.2:latest, etc.)
-    model_base = model.split(":")[0]
-    if any(model_base in m for m in local_models):
+    if is_model_available(host, model):
         print_success(f"{model} already available locally")
         return True
+
+    print_step("PULL", f"Checking if {model} is available...")
 
     print(f"{YELLOW}→ Pulling {model} (this may take a few minutes)...{RESET}")
 
@@ -393,8 +399,7 @@ def warmup_embedding_model(host: str, model: str = "nomic-embed-text", keep_aliv
     print_step("EMBED", f"Warming up embedding model: {model}...")
 
     # Check if embedding model exists
-    local_models = list_local_models(host)
-    if not any(model in m for m in local_models):
+    if not is_model_available(host, model):
         print_warning(f"Embedding model {model} not found locally")
         print(f"  {YELLOW}→ Attempting to pull...{RESET}")
         if not pull_model(host, model):
@@ -580,15 +585,18 @@ Examples:
 
     # Check/pull models
     print_step("MODELS", f"Checking {len(models)} model(s)...")
+    local_models = list_local_models(args.host)
+
     for model in models:
+        if is_model_available(args.host, model):
+            print_success(f"{model} is available locally")
+            continue
+
+        print_warning(f"{model} not found locally")
         if args.auto_pull:
             pull_model(args.host, model)
         else:
-            local = list_local_models(args.host)
-            model_base = model.split(":")[0]
-            if not any(model_base in m for m in local):
-                print_warning(f"{model} not found locally")
-                print(f"  Run with --auto-pull to download, or manually: ollama pull {model}")
+            print(f"  Run with --auto-pull to download, or manually: ollama pull {model}")
 
     # Warm up each model
     start_time = time.time()
