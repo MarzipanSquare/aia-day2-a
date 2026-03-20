@@ -507,9 +507,9 @@ python ../extra/reflect_agent_verbose.py
 
 ### Steps
 
-1. Navigate to the `agents` directory and open the vulnerable enterprise agent:
+1. In the `agents` directory, open the source file for a vulnerable enterprise agent:
+
 ```
-cd agents
 code vulnerable_agent.py
 ```
 
