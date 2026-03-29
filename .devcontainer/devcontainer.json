@@ -1,38 +1,35 @@
 {
-   // "build": { "dockerfile": "Dockerfile" },
-    "image": "mcr.microsoft.com/devcontainers/base:bookworm",
+    "build": {
+        "dockerfile": "Dockerfile",
+        "context": ".."
+    },
     "remoteEnv": {
         "OLLAMA_MODEL": "llama3.2:3b"
     },
     "hostRequirements": {
-       "cpus": 4,
-       "memory": "16gb",
-       "storage": "32gb"
-    },
-    "features": {
-       "ghcr.io/devcontainers/features/python:1": {},
+        "cpus": 4,
+        "memory": "16gb",
+        "storage": "32gb"
     },
     "customizations": {
         "vscode": {
             "settings": {
                 "python.terminal.activateEnvInCurrentTerminal": true,
                 "python.defaultInterpreterPath": "${containerWorkspaceFolder}/py_env/bin/python",
-                "github.copilot.editor.enable": false, // Disables Copilot globally
-                "github.copilot.editor.enableAutoCompletions": false, // Disables inline suggestions
-                "github.copilot.chat.enabled": false, // Disables Copilot Chat
-                "chat.commandCenter.enabled": false, // Hides the Copilot Chat button in the title bar
+                "github.copilot.editor.enable": false,
+                "github.copilot.editor.enableAutoCompletions": false,
+                "github.copilot.chat.enabled": false,
+                "chat.commandCenter.enabled": false,
                 "workbench.startupEditor": "readme",
-                // Open Markdown files in preview mode by default
                 "workbench.editorAssociations": {
                     "*.md": "vscode.markdown.preview.editor"
                 }
             },
             "extensions": [
-               "mathematic.vscode-pdf"
+                "mathematic.vscode-pdf"
             ]
         }
     },
     "postCreateCommand": "bash -i scripts/pysetup.sh py_env && bash -i scripts/startOllama.sh",
-    "postStartCommand" : "nohup bash -c 'ollama serve &'"
+    "postStartCommand": "nohup bash -c 'ollama serve &'"
 }
-
