@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/devcontainers/base:bookworm
+ROM mcr.microsoft.com/devcontainers/base:bookworm
 
 # Install prerequisites
 RUN apt-get update && \
@@ -15,14 +15,8 @@ RUN python3 -m venv /opt/py_env && \
         --index-url https://download.pytorch.org/whl/cpu && \
     grep -ivE '^torch(vision|audio)?>=' /tmp/requirements.txt > /tmp/requirements_filtered.txt && \
     /opt/py_env/bin/pip install --no-cache-dir -r /tmp/requirements_filtered.txt && \
-    /opt/py_env/bin/pip uninstall -y \
-        triton nvidia-cublas-cu12 nvidia-cuda-cupti-cu12 \
-        nvidia-cuda-nvrtc-cu12 nvidia-cuda-runtime-cu12 \
-        nvidia-cufft-cu12 nvidia-cufile-cu12 \
-        nvidia-curand-cu12 nvidia-cusparse-cu12 \
-        nvidia-cusparselt-cu12 nvidia-nccl-cu12 \
-        nvidia-nvjitlink-cu12 nvidia-nvshmem-cu12 \
-        nvidia-nvtx-cu12 2>/dev/null || true && \
+    /opt/py_env/bin/pip freeze | grep -iE '^(nvidia|cuda|triton)' \
+        | cut -d= -f1 | xargs -r /opt/py_env/bin/pip uninstall -y 2>/dev/null || true && \
     find /opt/py_env -type d -name "tests" -exec rm -rf {} + 2>/dev/null || true && \
     find /opt/py_env -name "*.pyc" -delete 2>/dev/null || true
 
