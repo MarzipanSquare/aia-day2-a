@@ -8,7 +8,7 @@ RUN apt-get update && \
 
 # Pre-build the Python virtual environment
 # Install CPU-only PyTorch FIRST to avoid pulling in GPU/triton packages
-COPY requirements.txt /tmp/requirements.txt
+COPY requirements/requirements.txt /tmp/requirements.txt
 RUN python3 -m venv /opt/py_env && \
     /opt/py_env/bin/pip install --no-cache-dir \
         torch torchvision torchaudio \
