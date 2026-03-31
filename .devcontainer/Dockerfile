@@ -1,4 +1,4 @@
-ROM mcr.microsoft.com/devcontainers/base:bookworm
+FROM mcr.microsoft.com/devcontainers/base:bookworm
 
 # Install prerequisites
 RUN apt-get update && \
