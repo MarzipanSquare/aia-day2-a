@@ -17,7 +17,7 @@ python scripts/warmup.py --embed --keep-alive 300m --auto-pull &
 
 **Lab 1 - Creating a simple agent**
 
-**Purpose: In this lab, we’ll learn about the basics of agents and see how tools are called. We'll also see how Chain of Thought prompting works with LLMs and how we can have ReAct agents reason and act.**
+**Purpose: In this lab, we’ll learn about the basics of agents and see how tools are called. We'll also see how structured step-by-step prompting can help smaller models and how React-style agents can reason and act through tool use.**
 
 ---
 
