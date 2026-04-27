@@ -1,7 +1,7 @@
 # Enterprise AI Accelerator Workshop
 ## Day 2 - Part 1 - AI Agents
 ## Session labs 
-## Revision 1.7 - 04/27/26
+## Revision 1.8 - 04/27/26
 
 **Follow the startup instructions in the README.md file IF NOT ALREADY DONE!**
 
@@ -266,11 +266,10 @@ export OLLAMA_MODEL=llama3.2:1b
 3. Second, we need to create the vector database from our PDFs. This will chunk the documents, create embeddings, and store them in ChromaDB. Change to the agents directory if you're not already there, and run the indexing tool to create the vector database. This uses the same best practices from Day 1 including semantic chunking, table extraction, and rich metadata:
 
 ```
-cd agents
 python ../tools/index_pdfs.py --pdf-dir ../knowledge_base_pdfs --chroma-path ./chroma_db
 ```
 
-You should see output showing the PDFs being processed and chunks being indexed.
+You should see output showing the PDFs being processed and chunks being indexed. (You can ignore any "Failed to send telemetry" errors.)
 
 ![Indexing PDFs](./images/aia2a17.png?raw=true "Indexing PDFs")
 
