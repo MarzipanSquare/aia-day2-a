@@ -2,7 +2,6 @@ import os
 import json
 import re
 import requests
-from smolagents import CodeAgent, LiteLLMModel, tool
 
 # -----------------------------------------------------------------------------
 # MEMORY PERSISTENCE (with history)
@@ -46,7 +45,7 @@ def parse_and_fill(query: str):
     """
     q = query.strip()
     amt = frm = to = None
- 
+
 
     if not (amt and frm and to):
         raise ValueError(
@@ -87,7 +86,6 @@ if __name__ == "__main__":
             prompt = f"Convert {amt} {frm} to {to}"
 
             # Run the agent (LLM will call fetch_live_rate & calculate)
-         
 
             # Store and persist this interaction
 
@@ -96,4 +94,5 @@ if __name__ == "__main__":
 
         except Exception as e:
             print(f"Error: {e}\n")
+
 
