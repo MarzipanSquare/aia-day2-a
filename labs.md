@@ -1,7 +1,7 @@
 # Enterprise AI Accelerator Workshop
 ## Day 2 - Part 1 - AI Agents
 ## Session labs 
-## Revision 1.6 - 03/19/26
+## Revision 1.7 - 04/27/26
 
 **Follow the startup instructions in the README.md file IF NOT ALREADY DONE!**
 
@@ -180,7 +180,11 @@ Convert 100 USD to EUR
 
 <br><br>
 
-7. Now you can try some partial inputs with missing values to demonstrate the agent remembering arguments that were passed to it before. Here are some to try. Output is shown in the screenshot. (You may see some intermediate steps. You're looking for the one with "Final answer" in it.)
+7. In the code block that was generated, where do you think the `fetch_live_rate` and `calculate` functions came from?
+
+<br><br>
+
+8. Now you can try some partial inputs with missing values to demonstrate the agent remembering arguments that were passed to it before. Here are some to try. Output is shown in the screenshot. (You may see some intermediate steps. You're looking for the one with "Final answer" in it.)
 
 ```
 Convert 200
@@ -192,7 +196,7 @@ Convert 400 to JPY
 
 <br><br>
 
-8. To see the stored history information on disk, type "exit" to exit the tool. Then in the terminal type the command below to see the contents of the file.
+9. To see the stored history information on disk, type "exit" to exit the tool. Then in the terminal type the command below to see the contents of the file.
 
 ```
 cat currency_memory.json | jq
@@ -200,7 +204,7 @@ cat currency_memory.json | jq
 
 ![Looking at memory file](./images/aia2a2.png?raw=true "Looking at memory file")
 
-9. Finally, you can start the agent again and enter "history" at the prompt to see the persisted history from before. Then you can try a query and it should pick up as before. In the example, we used the query below:
+10. Finally, you can start the agent again and enter "history" at the prompt to see the persisted history from before. Then you can try a query and it should pick up as before. In the example, we used the query below:
 
 ```
 python curr_conv_agent.py
@@ -210,7 +214,7 @@ convert 300
 ![Running agent](./images/aia2a6.png?raw=true "Running agent") 
 
 
-10.  Just type "exit" when ready to quit the tool.
+11.  Just type "exit" when ready to quit the tool.
 
 <p align="center">
 <b>[END OF LAB]</b>
