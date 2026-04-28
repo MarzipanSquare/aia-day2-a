@@ -1,7 +1,7 @@
 # Enterprise AI Accelerator Workshop
 ## Day 2 - Part 1 - AI Agents
 ## Session labs 
-## Revision 1.8 - 04/27/26
+## Revision 1.9 - 04/28/26
 
 **Follow the startup instructions in the README.md file IF NOT ALREADY DONE!**
 
@@ -377,11 +377,11 @@ The agent understands "national" refers to shipping without you saying "national
 </br></br>
 
 
-**Lab 4 - Building Agents with the Reflective Pattern**
+**Lab 4 - Building a Multi-agent system with the Reflective Pattern**
 
-**Purpose: In this lab, we’ll see how to create an agent that uses the reflective pattern using the AutoGen framework.** 
+**Purpose: In this lab, we’ll see how to create a multi-agent app that uses the reflective pattern using the AG2 framework.** 
 
-**NOTE: This agent generates and runs code via a subprocess, but with the full permissions of the user. It is for educational purposes only and is not secure.**
+**NOTE: This app generates and runs code via a subprocess, but with the full permissions of the user. It is for educational purposes only and is not secure.**
 
 ---
 
