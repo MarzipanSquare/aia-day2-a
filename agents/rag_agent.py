@@ -2,6 +2,14 @@
 """
 Enhanced RAG Agent with Conversation Memory
 ────────────────────────────────────────────────────────────────────
+Combines RAG best practices with agent-specific capabilities
+
+This implementation demonstrates:
+1. TRUE RAG: Retrieve → Augment → Generate pattern
+2. Conversation memory and context awareness
+3. Follow-up question detection
+4. Smart response caching
+5. Agent-like conversational behavior
 """
 
 import os
@@ -16,6 +24,8 @@ from collections import deque
 from chromadb import PersistentClient
 from chromadb.config import Settings, DEFAULT_TENANT, DEFAULT_DATABASE
 
+# For LLM interaction
+from openai import OpenAI
 
 # ANSI color codes for terminal output
 BLUE = "\033[94m"
@@ -36,8 +46,13 @@ logger = logging.getLogger("rag-agent")
 # ═══════════════════════════════════════════════════════════════════
 
 # ChromaDB settings
+CHROMA_PATH = Path("./chroma_db")  # Where the vector database is stored
+COLLECTION_NAME = "pdf_documents"   # Collection name from index_pdfs.py
 
 # Ollama settings for LLM
+OLLAMA_API_URL = "http://localhost:11434/api/generate"
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.2:1b")
+OLLAMA_TIMEOUT = 180
 
 # Agent memory settings
 MAX_CONVERSATION_HISTORY = 3  # Remember last 3 exchanges
@@ -46,6 +61,7 @@ MAX_CONVERSATION_HISTORY = 3  # Remember last 3 exchanges
 client = OpenAI(
     base_url='http://localhost:11434/v1',
     api_key='ollama',  # dummy key for Ollama
+    timeout=OLLAMA_TIMEOUT
 )
 
 # ═══════════════════════════════════════════════════════════════════
@@ -57,6 +73,14 @@ class RAGAgent:
 
     def __init__(self, chroma_path: Path = CHROMA_PATH, collection_name: str = COLLECTION_NAME):
         """
+        Initialize the RAG Agent with memory
+
+        Parameters:
+        -----------
+        chroma_path : Path
+            Path to the ChromaDB directory
+        collection_name : str
+            Name of the collection to use
         """
         self.chroma_path = chroma_path
         self.collection_name = collection_name
@@ -80,7 +104,13 @@ class RAGAgent:
             logger.error("Please run 'python tools/index_pdfs.py' first to create the database.")
             raise FileNotFoundError(f"ChromaDB not found at {self.chroma_path}")
 
-        # Connect using PersistentClient (reads from disk)        
+        # Connect using PersistentClient (reads from disk)
+        self.chroma_client = PersistentClient(
+            path=str(self.chroma_path),
+            settings=Settings(),
+            tenant=DEFAULT_TENANT,
+            database=DEFAULT_DATABASE,
+        )
 
         try:
             # Get existing collection
@@ -112,6 +142,13 @@ class RAGAgent:
         bool
             True if this appears to be a follow-up question
         """
+        follow_up_indicators = [
+            "tell me more", "more about", "what about", "how about",
+            "also", "additionally", "furthermore", "and the",
+            "what else", "anything else", "can you explain",
+            "that", "this", "it", "they", "them",
+            "the same", "similar", "related"
+        ]
 
         query_lower = query.lower()
 
@@ -120,6 +157,9 @@ class RAGAgent:
             if indicator in query_lower:
                 return True
 
+        # Check if query references something not fully specified
+        if query_lower.startswith(("what about", "how about", "and the", "also")):
+            return True
 
         return False
 
@@ -145,7 +185,21 @@ class RAGAgent:
 
     def retrieve(self, query: str, max_results: int = 3) -> List[Dict]:
         """
+        STEP 1: RETRIEVE - Find relevant chunks from vector database
+
+        Parameters:
+        -----------
+        query : str
+            The search query
+        max_results : int
+            Maximum number of chunks to retrieve
+
+        Returns:
+        --------
+        List[Dict]
+            List of relevant chunks with metadata
         """
+        # Check cache first
         cache_key = f"{query}:{max_results}"
         if cache_key in self.query_cache:
             print(f"{MAGENTA}[AGENT MEMORY] Using cached results for similar query{RESET}")
@@ -154,6 +208,12 @@ class RAGAgent:
         try:
             logger.info(f"[RETRIEVE] Searching for: '{query}'")
 
+            # Query ChromaDB using semantic search
+            results = self.collection.query(
+                query_texts=[query],
+                n_results=max_results,
+                include=["documents", "metadatas", "distances"]
+            )
 
             # Format results
             retrieved_chunks = []
@@ -177,6 +237,8 @@ class RAGAgent:
 
                     print(f"{CYAN}  Found: {metadata.get('source')} (page {metadata.get('page')}) - Score: {score:.3f}{RESET}")
 
+            # Cache the results
+            self.query_cache[cache_key] = retrieved_chunks
 
             # Keep cache size manageable
             if len(self.query_cache) > 10:
@@ -191,19 +253,54 @@ class RAGAgent:
 
     def build_prompt(self, query: str, context_chunks: List[Dict], include_conversation: bool = False) -> str:
         """
+        STEP 2: AUGMENT - Build a prompt with retrieved context and conversation history
+
+        Parameters:
+        -----------
+        query : str
+            User's original question
+        context_chunks : List[Dict]
+            Retrieved chunks from vector database
+        include_conversation : bool
+            Whether to include conversation history
+
+        Returns:
+        --------
+        str
+            Augmented prompt for the LLM
         """
         logger.info("[AUGMENT] Building prompt with context...")
 
+        # Build context section
         context_text = ""
         for i, chunk in enumerate(context_chunks, 1):
             context_text += f"\n--- Context {i} (Source: {chunk['source']}, Page: {chunk['page']}) ---\n"
             context_text += chunk['content']
             context_text += "\n"
 
+        # Add conversation history if this is a follow-up
         conversation_context = ""
         if include_conversation and self.conversation_history:
             conversation_context = self.get_conversation_context()
 
+        # Build full prompt
+        prompt = f"""You are a helpful assistant answering questions based on the provided documentation.
+{conversation_context}
+CONTEXT FROM DOCUMENTATION:
+{context_text}
+
+USER QUESTION:
+{query}
+
+INSTRUCTIONS:
+- Answer based ONLY on the context provided above
+- Be specific and detailed in your response
+- Cite which document and page the information comes from when relevant
+- Only use phrases like "As we discussed earlier" if there is actual Previous Conversation history shown above - do NOT use this phrase when referencing the Context sections from documentation
+- If the context doesn't contain enough information to fully answer the question, say so clearly
+- Provide practical, actionable information when applicable
+
+ANSWER:"""
 
         return prompt
 
@@ -224,6 +321,17 @@ class RAGAgent:
         logger.info("[GENERATE] Querying Llama 3.2 via Ollama...")
 
         try:
+            # Use Ollama API for generation
+            payload = {
+                "model": OLLAMA_MODEL,
+                "prompt": prompt,
+                "stream": False,
+                "options": {
+                    "temperature": 0.3,  # Lower for more focused answers
+                    "top_p": 0.9,
+                    "max_tokens": 500
+                }
+            }
 
             response = requests.post(
                 OLLAMA_API_URL,
@@ -252,6 +360,28 @@ class RAGAgent:
 
     def query(self, question: str, max_context_chunks: int = 3) -> Dict:
         """
+        Complete RAG pipeline with memory: Retrieve → Augment → Generate
+
+        Parameters:
+        -----------
+        question : str
+            User's question
+        max_context_chunks : int
+            How many chunks to retrieve as context
+
+        Returns:
+        --------
+        Dict
+            Answer and metadata
+        """
+        # Check if this is a follow-up question
+        is_follow_up = self.detect_follow_up(question) and self.conversation_history
+        print(question)
+        print(is_follow_up)
+        print(self.conversation_history)
+
+        if is_follow_up:
+            print(f"{MAGENTA}[AGENT MEMORY] Detected follow-up question - including conversation context{RESET}")
 
         print(f"\n{BOLD}{BLUE}{'='*60}{RESET}")
         print(f"{BOLD}{BLUE}RAG Query: {question}{RESET}")
@@ -259,6 +389,16 @@ class RAGAgent:
             print(f"{MAGENTA}(Follow-up to previous discussion){RESET}")
         print(f"{BOLD}{BLUE}{'='*60}{RESET}\n")
 
+        # STEP 1: RETRIEVE
+        # For follow-up questions, augment the search query with context from previous question
+        search_query = question
+        if is_follow_up:
+            # Get the most recent question to provide context for retrieval
+            prev_question, _ = self.conversation_history[-1]
+            search_query = f"{prev_question} {question}"
+            print(f"{MAGENTA}[AGENT MEMORY] Enhanced search: '{search_query}'{RESET}")
+
+        context_chunks = self.retrieve(search_query, max_results=max_context_chunks)
 
         if not context_chunks:
             answer = "I couldn't find any relevant information in the documentation."
@@ -269,6 +409,11 @@ class RAGAgent:
                 "sources": []
             }
 
+        # STEP 2: AUGMENT
+        prompt = self.build_prompt(question, context_chunks, include_conversation=is_follow_up)
+
+        # STEP 3: GENERATE
+        answer = self.generate(prompt)
 
         # Save to conversation history
         self.conversation_history.append((question, answer))
